@@ -15,9 +15,13 @@ A skill is a folder with skill.json (what it is) and skill.py, which defines:
         def settings_changed(self, key): ...       # optional: one of its settings was changed in the app
         def stop(self): ...                        # optional: called before the skill is unloaded
 
-skill.json may say: names (what you call its app: "spotify"), apps (its program: "spotify.exe"), always_tools (offer
-its tools to the brain every time), suggest_for (patterns of commands it would do, for suggestions), settings
-(simple settings the app shows) and pages.
+skill.json says: id, name, version, min_mirage (the oldest Mirage it works with), summary, try (an example), icon,
+and may say: names (what you call its app: "spotify"), apps (its programs: "spotify.exe"; press_in only works in
+these), always_tools (offer its tools to the brain every time), phrases (what it answers to, for the Skills page),
+suggest_for (patterns of commands it would do, for suggestions), imports ({its setting: a Mirage setting in
+IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
+
+The helpers a skill gets (Helpers): say, ask, start, open_link, media, press_in, choose, log, settings, data_dir.
 """
 
 import importlib.util
@@ -31,6 +35,14 @@ from pathlib import Path
 AUMID = re.compile(r"shell:AppsFolder\\(?:[A-Za-z]:\\)?(?!\\)[\w.\-!{}\\ ()+',#\[\]]{1,200}")
 STEAM = re.compile(r"steam://(?:rungameid|run)/\d{1,12}")
 EPIC = re.compile(r"com\.epicgames\.launcher://apps/[\w%.\-]{1,200}\?action=launch&silent=true")
+SPOTIFY = re.compile(r"spotify:(?:(?:playlist|album|artist|track|show|episode):[A-Za-z0-9]{1,40}|search:[\w%.\-~]{1,600})?")
+# what Helpers.media and Helpers.press_in accept
+MEDIA_KEYS = ("play", "pause", "next", "previous", "volume up", "volume down", "mute")
+APP_FILE = re.compile(r"[\w.\-]{1,60}\.exe")
+KEY_COMBO = re.compile(r"[a-z0-9]{1,12}(?:\+[a-z0-9]{1,12}){0,3}")  # like ctrl+shift+s
+OS_KEYS = {"win", "windows", "lwin", "rwin", "super", "cmd", "meta"}  # they reach Windows itself, not the app
+# Mirage settings a skill may take over once (skill.json "imports"): only ones meant for it, never keys or secrets
+IMPORTABLE = {"spotify_playlists"}
 FILE_KINDS = (".lnk", ".url", ".exe", ".appref-ms")
 QUESTION_TIME = 60  # seconds an unanswered question from a skill stays open
 
@@ -43,7 +55,7 @@ def launch_target_ok(target) -> bool:
         return False
     if AUMID.fullmatch(t):  # an app's own id; one that's a drive path is only a program or an app's folder
         return not re.match(r"^shell:AppsFolder\\[A-Za-z]:", t) or t.endswith("\\") or t.lower().endswith(".exe")
-    if STEAM.fullmatch(t) or EPIC.fullmatch(t):
+    if STEAM.fullmatch(t) or EPIC.fullmatch(t) or SPOTIFY.fullmatch(t):
         return True
     if t.startswith("\\\\") or "://" in t or not re.match(r"^[A-Za-z]:\\", t):
         return False
@@ -73,8 +85,9 @@ class Settings:
 
 class Helpers:
     """The fixed set of things a skill may do (GLOSSARY: helpers)."""
-    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path):
+    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=()):
         self._s, self.id, self.data_dir = skills, sid, Path(data_dir)
+        self._apps = {str(a).lower() for a in apps}  # the programs its skill.json says are its own
         self.settings = Settings(self.data_dir / "settings.json")
 
     def say(self, text):
@@ -101,6 +114,22 @@ class Helpers:
     def choose(self, prompt, options):
         """Ask the brain to pick one of options for prompt. -> one of options, or None (no brain, or no good pick)."""
         return self._s.env.choose(prompt, list(options))
+
+    def media(self, action):
+        """Press a media key (one of MEDIA): it reaches whatever is playing, without bringing anything forward."""
+        if action not in MEDIA_KEYS:
+            raise ValueError(f"{action!r} isn't a media key.")
+        self._s.env.media(action)
+
+    def press_in(self, app, keys):
+        """Press keys (like "ctrl+s") in the skill's own app (one its skill.json lists, like "spotify.exe"): its window
+        comes forward for the key press and the one you were using goes back in front. False when it isn't open.
+        Never the Windows key, which would reach Windows itself."""
+        app, keys = str(app or "").lower(), str(keys or "").lower()
+        bad = OS_KEYS & set(keys.split("+"))
+        if not APP_FILE.fullmatch(app) or app not in self._apps or not KEY_COMBO.fullmatch(keys) or bad:
+            raise ValueError(f"Mirage won't press {keys!r} in {app!r}.")
+        return bool(self._s.env.press_in(app, keys))
 
     def log(self, msg):
         self._s.env.log(f"[{self.id}] {msg}")
@@ -151,7 +180,13 @@ class SkillSet:
                 spec = importlib.util.spec_from_file_location(f"mirage_skill_{sid}", folder / "skill.py")
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-                helpers = Helpers(self, sid, self.store.data_dir(sid))
+                helpers = Helpers(self, sid, self.store.data_dir(sid), manifest.get("apps", []))
+                # settings a skill takes over from Mirage's own (Spotify: your saved playlists), copied once
+                for key, core_key in (manifest.get("imports") or {}).items():
+                    if core_key in IMPORTABLE and helpers.settings.get(key) is None and hasattr(self.env, "config"):
+                        value = self.env.config(core_key)
+                        if value:
+                            helpers.settings.set(key, value)
                 new.skills[sid] = (manifest, module.Skill(helpers))
                 new.helpers[sid] = helpers
             except Exception as e:
@@ -237,10 +272,11 @@ class SkillSet:
         return f"Should {', '.join(names[:-1])} or {names[-1]} do that? I'll remember."
 
     def _one_owner(self, now, t, claims):
-        """GLOSSARY, owner: the app you named wins (however sure the others are), then the app you're using, then the
-        surest claim, then the answer you gave before for this kind of command (its first word: "play", "pause")."""
+        """GLOSSARY, owner: the app you named wins: a skill you named ("... on spotify"), else a skill that's sure
+        because you named its app or game exactly (claim 3: "play aim lab"); then the app you're using; then the surest
+        claim; then the answer you gave before for this kind of command (its first word: "play", "pause")."""
         named = [c for c in claims if any(re.search(rf"\b{re.escape(n.lower())}\b", t) for n in now.says(c[1], "names"))]
-        best = named or claims
+        best = named or [c for c in claims if c[0] >= 3] or claims
         if len(best) > 1:
             front = (self.env.foreground() or "").lower()
             infront = [c for c in best if front and front in [a.lower() for a in now.says(c[1], "apps")]]

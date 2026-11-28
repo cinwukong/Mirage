@@ -3,6 +3,12 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.3.0
+- New skill: Spotify. It plays your saved playlists and anything you ask for (“play lofi beats”), and pauses, skips, shuffles, repeats and likes by voice. It uses the Spotify app itself, no Spotify login.
+- Spotify is no longer built in, so add the Spotify skill on the Skills page to keep it. Your saved playlists move into it by themselves (Skills, Spotify, Saved playlists).
+- Without the Spotify skill, “play …” plays on YouTube, as before.
+- When you name a game, “play” opens the game even while Spotify is in front.
+
 ## 3.2.0
 - Skills are here. Add only what you use from the Skills page; each skill updates by itself, separately from me.
 - The first skill is App opening. It opens any app or game by name, even half-said or misheard (“open uhh this cord” opens Discord), finds Store apps and Steam and Epic games too, and “play” opens a game. When two apps fit, it asks once and remembers. Give apps nicknames on its Apps page.

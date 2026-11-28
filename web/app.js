@@ -381,8 +381,7 @@ const SKILL_INFO = {
   timers: ["clock", "Timers by voice, with an alarm when they're done."],
   reminders: ["bell", "Reminders at a time, read back or cleared."],
   roblox: ["cube", "Playtest, stop and save in Roblox Studio."],
-  spotify: ["music", "Your saved Spotify playlists, play, stop and what's playing."],
-  play: ["play", "Play a song or video on YouTube or Spotify."],
+  play: ["play", "Play a song or video on YouTube. Spotify: the Spotify skill."],
   media: ["speaker", "Volume, next, previous, pause and mute."],
   search: ["search", "Search the web or YouTube."],
   open: ["apps", "Open apps, websites and games by name."],
@@ -401,10 +400,7 @@ const SKILL_MORE = {
     return [h("div", { class: "line-row" }, h("b", {}, "City"), i),
             h("div", { class: "line-row" }, h("span"), btn("Test the weather", () => api().send("what's the weather").then(() => show("home"))))];
   },
-  play: () => [h("div", { class: "line-row" }, h("span", {}, "“Play …” uses"),
-    segEl([["youtube", "YouTube"], ["spotify", "Spotify"]], C().music_service || "youtube", v => setCfg({ music_service: v }).then(renderSkills), "Music service"))],
-  spotify: () => [h("div", { class: "line-row" }, h("p", {}, "Your saved playlists are under Shortcuts."), btn("Go to Shortcuts", () => show("shortcuts")))],
-  open: () => [h("div", { class: "line-row" }, h("p", {}, "Give websites your own names under Shortcuts. Apps: the App opening skill."), btn("Go to Shortcuts", () => show("shortcuts")))],
+  open:() => [h("div", { class: "line-row" }, h("p", {}, "Give websites your own names under Shortcuts. Apps: the App opening skill."), btn("Go to Shortcuts", () => show("shortcuts")))],
 };
 const cleanExample = e => e.replace(/\s*\(.*?\)\s*/g, " ").trim();
 function setBuiltin(id, on) {
@@ -439,11 +435,12 @@ function addSkill(id) {
     .catch(e => ({ error: "That skill couldn't be added: " + (e && e.message || "something went wrong") + "." }))
     .then(r => { adding.delete(id); return afterSkills(r); });
 }
-/* "play …" said by two installed skills: each card says so (Mirage asks which, once) */
+/* the same phrase ("play <song>") said by two installed skills: each card says so (Mirage asks which, once).
+   "play <game>" and "play <song>" aren't the same: the surer claim settles those. */
 function overlaps() {
   const by = {}, out = {};
   for (const sk of S.skills || []) for (const p of sk.phrases || []) {
-    const k = p.replace(/<[^>]+>/g, "…");
+    const k = p.replace(/<([^>]+)>/g, "<$1>").toLowerCase();
     (by[k] = by[k] || []).push(sk);
   }
   for (const [k, list] of Object.entries(by)) if (list.length > 1)
@@ -588,7 +585,9 @@ function renderSkillPage() {
           edit.addEventListener("change", () => api().skill_action(st.id, p.edit_action || "edit", { key: it.key, value: edit.value })
             .then(r => { if (r && r.items) st.page = r; saved(); }));
         }
-        ul.append(h("li", {}, h("span", { class: "t" }, it.title, it.sub ? h("span", { class: "sub-line" }, it.sub) : null), edit));
+        const del = p.remove_action ? sureIcon("Remove " + it.title, () => api().skill_action(st.id, p.remove_action, { key: it.key })
+          .then(r => { if (r && r.items) { st.page = r; fill(); toast("Removed."); } else if (r && r.message) toast(r.message); })) : null;
+        ul.append(h("li", {}, h("span", { class: "t" }, it.title, it.sub ? h("span", { class: "sub-line" }, it.sub) : null), edit, del));
       }
       if (!items.length) ul.append(h("li", { class: "none" }, "Nothing matches."));
     };
@@ -605,9 +604,23 @@ function renderSkillPage() {
       });
       return b;
     });
+    // a page can take new items (Spotify: a playlist's name and link)
+    let adder = null;
+    if (p.add) {
+      const inputs = (p.add.fields || []).map(f => h("input", { type: "text", placeholder: f.placeholder || f.label, "aria-label": f.label, autocomplete: "off" }));
+      const go = () => {
+        const values = {};
+        (p.add.fields || []).forEach((f, i) => { values[f.key] = inputs[i].value.trim(); });
+        api().skill_action(st.id, p.add.action, values).then(r => {
+          if (r && r.items) { st.page = r; renderSkillPage(); toast("Added."); } else if (r && r.message) toast(r.message, 5000);
+        });
+      };
+      if (inputs.length) inputs[inputs.length - 1].addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      adder = h("div", { class: "adder page-add" }, ...inputs, btn(p.add.label || "Add", go, "primary"));
+    }
     fill();
-    body = [h("h1", { id: "skillPageTitle" }, p.title || st.title), p.intro ? h("p", {}, p.intro) : null,
-            h("div", { class: "adder" }, search, ...actions), ul];
+    body = [h("h1", { id: "skillPageTitle" }, p.title || st.title), p.intro ? h("p", {}, p.intro) : null, adder,
+            (p.items || []).length > 8 || actions.length ? h("div", { class: "adder" }, search, ...actions) : null, ul];
   }
   box.textContent = "";
   box.append(h("div", { class: "setup-card wide" }, close, ...body));
@@ -708,8 +721,7 @@ function renderShortcuts() {
     ["websites", "Websites", "“mirage open <name>” opens the site.", "Name", "https://…"],
     ["apps", "Apps", "A program name, the full path to an .exe, or a link like discord:", "Name", "C:\\path\\to\\app.exe"],
     !(cfg.builtins_off || []).includes("roblox") && ["roblox_games", "Roblox games", "A .rbxl file opens in Studio; a place ID opens its Roblox page.", "Name", "C:\\path\\to\\game.rbxl"],
-    ["spotify_playlists", "Spotify playlists", "“mirage play <name>” starts it. In Spotify: right-click a playlist, Share, Copy link.", "Name, e.g. chill", "https://open.spotify.com/playlist/…"],
-  ].filter(Boolean);
+  ].filter(Boolean);  // (Spotify playlists: the Spotify skill's own page since 3.3)
   const grid = h("div", { class: "names-grid" });
   for (const [key, title, lede, p1, p2] of lists) {
     const dict = key === "apps" ? ((cfg.apps || {})[S.system] || {}) : (cfg[key] || {});

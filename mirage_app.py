@@ -35,7 +35,7 @@ def selftest() -> int:
     import importlib
     import paths
     out, failed = [], 0
-    for name in ["paths", "mirage", "skills", "speech", "local_brain", "brains", "recall", "presence", "pc", "spotify",
+    for name in ["paths", "mirage", "skills", "speech", "local_brain", "brains", "recall", "presence", "pc",
                  "hologram", "ui_web", "apps", "download", "updater", "captions", "diagnostics", "memories", "shortcuts", "webview", "sounddevice", "numpy", "sherpa_onnx", "PIL", "pystray", "vosk",
                  "pyttsx3", "anthropic", "tkinter"] + (["comtypes", "comtypes.client"] if sys.platform.startswith("win") else []):
         try:

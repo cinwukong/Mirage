@@ -32,6 +32,10 @@ What Mirage does with no skills at all: talking, listening, memory, your shortcu
 The step that offers the catalog with tick boxes: in the first-run setup, and once for existing users after the
 update that brought skills.
 
+**Import**:
+A skill taking over one of Mirage's own settings when it's added, once (Spotify takes your saved playlists).
+_Avoid_: migration
+
 ## Commands
 
 **Command**:
@@ -41,14 +45,14 @@ One thing you say to Mirage after the wake word, like "open discord".
 A skill saying it can carry out a command, and how sure it is.
 
 **Owner**:
-The one skill that carries out a command. When several skills claim the same command, the app you named wins, then
-the app you're using, then the surest claim; otherwise Mirage asks you once and remembers your answer for that kind of
+The one skill that carries out a command. When several skills claim the same command, the app you named wins (saying
+the skill's app, or a game or app named exactly), then the app you're using, then the surest claim; otherwise Mirage asks you once and remembers your answer for that kind of
 command ("play …", "pause").
 _Avoid_: handler, winner
 
 **Helpers**:
-The fixed set of things Mirage lets a skill do: talk, ask you something, start an app, open a link, let the brain
-pick from a list, keep its settings and write to the log.
+The fixed set of things Mirage lets a skill do: talk, ask you something, start an app, open a link, press a media
+key or keys in its own app, let the brain pick from a list, keep its settings and write to the log.
 _Avoid_: SDK, API
 
 **Tool**:

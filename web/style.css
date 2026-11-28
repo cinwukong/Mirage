@@ -410,3 +410,6 @@ textarea.report { margin: 0 20px 20px; width: auto; font: 12px/1.4 Consolas, mon
 .pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pick-text small { color: var(--muted); font-size: 14px; }
 .skill-foot .head-actions { gap: 8px; }
+
+.page-add { flex-wrap: wrap; }
+.setup-card .page-add input[type=text] { width: auto; flex: 1 1 160px; }

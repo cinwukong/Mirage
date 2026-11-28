@@ -142,9 +142,8 @@ DEFAULT_CONFIG = {
     "subtitles_show_you": False,         # also show what you said
     "weather_city": "",
     "weather_location": None,            # filled in automatically from weather_city
-    "music_service": "youtube",          # what "play ..." uses: youtube or spotify
     "roblox_games": {},                  # name -> .rbxl file path or place id
-    "spotify_playlists": {},             # name -> Spotify link (playlist, album, artist…)
+    "spotify_playlists": {},             # before 3.3: name -> Spotify link; the Spotify skill takes them over
     "brain": "local",                    # "local" (Mirage's own AI), "claude_code", "api" or "off"
     "local_model": "qwen3.5-9b",         # see local_brain.MODELS
     "brain_idle_minutes": 5,             # the local brain hands graphics memory back after this long unused
@@ -851,6 +850,34 @@ class SkillEnv:
 
     def log(self, msg):
         log(msg)
+
+    def config(self, key):
+        """One of Mirage's own settings, read only (a skill taking over settings that used to be Mirage's)."""
+        value = self.e.cfg.get(key)
+        return json.loads(json.dumps(value)) if value is not None else None
+
+    def media(self, action):
+        self.e.actions.media(action)
+
+    def press_in(self, exe, keys):
+        """Bring that app's window forward, press the keys, and put back the window you were using."""
+        pc = self.e.pc
+        if not pc.WINDOWS:
+            return False
+        wins = [w for w in pc.app_windows() if (w.exe + ".exe") == exe]
+        if not wins:
+            return False
+        before = pc.current()
+        try:
+            if not pc.focus(wins[0]):
+                return False
+            time.sleep(0.15)
+            pc.keys(keys)
+            time.sleep(0.1)
+            return True
+        finally:  # whatever happened, put back the window you were using
+            if before is not None and before.hwnd != wins[0].hwnd:
+                pc.focus(before)
 
     def foreground(self):
         try:
@@ -1665,33 +1692,8 @@ class Engine:
                 return pc.window_action("close", m.group(1))
         return ""
 
-    def saved_playlist(self, name):
-        lists = {k.lower(): v for k, v in (self.cfg.get("spotify_playlists") or {}).items()}
-        name = re.sub(r"^(?:my|the) |(?: playlist| on spotify)+$", "", name.lower().strip()).strip()
-        return (name, lists[name]) if name in lists else (name, None)
-
-    def play_playlist(self, name, link):
-        import spotify
-        uri = spotify.to_uri(link)
-        if not uri:
-            return f"The Spotify link saved for {name} doesn't look right. Copy it again with Share, Copy link."
-        return spotify.open_and_play(uri) or f"Playing {name}."
-
     def play(self, query, service=None):
-        """Play something on YouTube or Spotify (the music setting decides unless told)."""
-        name, link = self.saved_playlist(query)
-        if link and "spotify" not in (self.cfg.get("builtins_off") or []):
-            return self.play_playlist(name, link)
-        service = (service or self.cfg.get("music_service") or "youtube").lower()
-        if service == "spotify":
-            try:
-                if SYSTEM == "Windows":
-                    os.startfile("spotify:search:" + urllib.parse.quote(query))
-                else:
-                    webbrowser.open("https://open.spotify.com/search/" + urllib.parse.quote(query))
-                return f"Here's {query} on Spotify."
-            except Exception:
-                return "I couldn't open Spotify."
+        """Play something on YouTube (the brain's play_media). Spotify is the Spotify skill's."""
         return self.actions.youtube(query)
 
     def run_voice_command(self, cmd):
@@ -1929,51 +1931,12 @@ class Engine:
             if re.fullmatch(r"save (?:the |my )?(?:game|place)(?: in studio)?", text):
                 return say(sk.studio_key("ctrl", "s") or "Saved.")
 
-        # ---- Spotify ----
-        if on("spotify"):
-            import spotify
-            m = re.fullmatch(r"(play|put on|start|switch to|change to|go to|open|"
-                             r"(?:switch|change) (?:the )?(?:playlist|music) to) (.+?)", text)
-            if m:
-                verb, target = m.group(1), m.group(2).strip()
-                # "open discord" is the app even if a playlist is called discord
-                known = verb in ("open", "start", "go to") and (
-                    target in {k.lower() for k in self.cfg.get("websites", {})}
-                    or target in {k.lower() for k in self.cfg.get("apps", {}).get(SYSTEM, {})}
-                    or target in {k.lower() for k in self.cfg.get("roblox_games", {})})
-                name, link = self.saved_playlist(target)
-                if link and not known:
-                    return say(self.play_playlist(name, link))
-                if re.search(r"\bplaylist\b", text) and name and not known:
-                    return say(spotify.search(name + " playlist").rstrip(".") + ". Save it under Shortcuts, "
-                               "Spotify playlists, and next time I'll start it for you.")
-            if re.fullmatch(r"(?:stop|pause|stop playing|pause playing)(?: the| my)? (?:music|song|spotify|playlist)|"
-                            r"(?:turn off|shut off) (?:the )?music", text):
-                if spotify.playing() is False:
-                    return say("It's already paused.")
-                r = a.media("pause")
-                return say("Paused." if r == "Done." else r)
-            if re.fullmatch(r"(?:play|resume|start|unpause|continue)(?: the| my)? (?:music|song|spotify|playlist)|play spotify", text):
-                state = spotify.playing()
-                if state is True:
-                    return say("It's already playing.")
-                if state is None and self.cfg.get("music_service") == "spotify" and SYSTEM == "Windows":
-                    os.startfile("spotify:")
-                    if not spotify._wait_until(spotify.running, 15):
-                        return say("Spotify didn't open.")
-                    time.sleep(2.5)
-                r = a.media("play")
-                return say("Playing." if r == "Done." else r)
-            if re.fullmatch(r"what(?:'s| is) (?:playing|this song)|what song is (?:this|playing)|"
-                            r"which song is this|what(?:'s| is) the song", text):
-                song = spotify.now_playing()
-                return say(f"This is {song}." if song else "Nothing's playing on Spotify.")
-
-        # ---- play songs and videos ----
+        # ---- play videos on YouTube (songs on Spotify: the Spotify skill, above) ----
         if on("play"):
-            m = re.match(r"^(?:play|put on) (.+?)(?: on (youtube|spotify))?$", text)
-            if m and m.group(1) not in ("music",) and not text.startswith(("play test", "playtest")):
-                return say(self.play(m.group(1), m.group(2)))
+            m = re.match(r"^(?:play|put on) (.+?)(?: on youtube)?$", text)
+            if m and m.group(1) not in ("music",) and not text.startswith(("play test", "playtest")) \
+                    and not re.search(r"\bspotify\b", text):  # "... on spotify" without the skill: a suggestion
+                return say(a.youtube(m.group(1)))
 
         # ---- media keys ----
         if on("media"):
@@ -2094,8 +2057,7 @@ BUILTIN_GROUPS = [
     ("timers", "Timers", ["set a timer for 10 minutes", "remind me in 5 minutes"]),
     ("reminders", "Reminders", ["remind me at 5 pm to stretch", "what are my reminders", "clear my reminders"]),
     ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game"]),
-    ("spotify", "Spotify", ["play chill (a saved playlist)", "stop the music", "play music", "what's playing"]),
-    ("play", "Play songs and videos", ["play lofi beats", "play never gonna give you up on spotify"]),
+    ("play", "Play videos on YouTube", ["play lofi beats on youtube", "play cat videos on youtube"]),
     ("media", "Media keys", ["volume up", "next song", "pause", "mute"]),
     ("search", "Search", ["search for cheap headphones", "search youtube for roblox tutorials"]),
     ("open", "Open websites", ["open youtube", "open github", "open my game obby in studio"]),

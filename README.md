@@ -2,8 +2,10 @@
 
 A voice assistant for Windows that runs on your own PC. Say **"Mirage"**, then what you want.
 
-- **Shortcuts that need no AI:** open apps and websites, switch and snap windows, timers, reminders, your to-do
-  list, memory, weather, media keys and Spotify. Instant, offline and free.
+- **Shortcuts that need no AI:** open websites, switch and snap windows, timers, reminders, your to-do list,
+  memory, weather and media keys. Instant, offline and free.
+- **Skills you add:** App opening (any app or game by name) and Spotify (playlists, play, pause, skip, shuffle,
+  like), from the Skills page. Add only what you use.
 - **Its own brain:** an open AI model on your graphics card answers questions, holds a conversation, can look at
   your screen and use your mouse and keyboard for you. Free and private. Claude works too, if you'd rather.
 - **Its own voice and ears:** a natural voice (Kokoro) and accurate hearing (NVIDIA Parakeet), both on your PC.
@@ -38,7 +40,7 @@ previous version to fall back on if the new one doesn't start. It installs to
 | Windows | "switch to Chrome", "snap this left", "put Chrome and Discord side by side", "minimize everything" |
 | Timers and reminders | "set a timer for 10 minutes", "remind me at 5 pm to call mom" |
 | To-dos and memory | "add buy milk to my to-do list", "remember that my favourite colour is purple", "get to know me" |
-| Music | "play lofi beats", "pause", "next song", "play chill" (a Spotify playlist you saved) |
+| Music | "play lofi beats", "pause", "next song", "play chill" (a playlist saved in the Spotify skill) |
 | Your PC | "open Discord and go to my messages" (the brain uses your mouse and keyboard; Esc stops it) |
 | Questions | anything else goes to the brain |
 | Quiet | "do not disturb for two hours", "you can talk again" |

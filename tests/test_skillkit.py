@@ -56,6 +56,19 @@ class Env:
     def foreground(self):
         return self.front
 
+    cfg = {}
+    pressed = []
+
+    def config(self, key):
+        return self.cfg.get(key)
+
+    def media(self, action):
+        self.pressed.append(("media", action))
+
+    def press_in(self, app, keys):
+        self.pressed.append((app, keys))
+        return True
+
 
 class SkillSetTest(unittest.TestCase):
     def setUp(self):
@@ -94,6 +107,57 @@ class SkillSetTest(unittest.TestCase):
         add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), names=["spotify"])
         add_skill(self.dir, "apps", CLAIMER.format(verb="play", score=3, sid="apps"))
         self.assertEqual(self.skills().handle("play lofi on spotify"), "spotify did play lofi on spotify")
+
+    def test_an_app_or_game_named_exactly_counts_as_named(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), apps=["spotify.exe"])
+        add_skill(self.dir, "apps", CLAIMER.format(verb="play", score=3, sid="apps"))
+        self.env.front = "spotify.exe"
+        self.assertEqual(self.skills().handle("play aim lab"), "apps did play aim lab")  # the game you named
+
+    def test_the_app_in_front_beats_a_surer_claim_when_nothing_was_named(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="pause", score=1, sid="spotify"), apps=["spotify.exe"])
+        add_skill(self.dir, "browser", CLAIMER.format(verb="pause", score=2, sid="browser"), apps=["chrome.exe"])
+        self.env.front = "spotify.exe"
+        self.assertEqual(self.skills().handle("pause the music"), "spotify did pause the music")
+
+    def test_a_skill_takes_over_its_settings_from_mirage_once(self):
+        self.env.cfg = {"spotify_playlists": {"chill": "https://open.spotify.com/playlist/x"}}
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"),
+                  imports={"playlists": "spotify_playlists"})
+        self.skills()
+        saved = self.dir / "_data" / "spotify" / "settings.json"
+        self.assertIn("chill", saved.read_text(encoding="utf-8"))
+        self.env.cfg = {"spotify_playlists": {"other": "y"}}
+        self.skills()
+        self.assertNotIn("other", saved.read_text(encoding="utf-8"))  # only the first time
+
+    def test_only_settings_meant_for_skills_can_be_taken_over(self):
+        self.env.cfg = {"anthropic_api_key": "sk-secret"}
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"),
+                  imports={"key": "anthropic_api_key"})
+        self.skills()
+        saved = self.dir / "_data" / "spotify" / "settings.json"
+        self.assertFalse(saved.exists() and "sk-secret" in saved.read_text(encoding="utf-8"))
+
+    def test_keys_only_in_the_skills_own_app_and_never_the_windows_key(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), apps=["spotify.exe"])
+        h = self.skills()._now.helpers["spotify"]
+        for bad in (lambda: h.press_in("chrome.exe", "ctrl+t"), lambda: h.press_in("spotify.exe", "win+r"),
+                    lambda: h.press_in("spotify.exe", "ctrl+windows+d")):
+            with self.assertRaises(ValueError):
+                bad()
+
+    def test_media_keys_and_keys_in_an_app_and_nothing_else(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), apps=["spotify.exe"])
+        h = self.skills()._now.helpers["spotify"]
+        self.env.pressed.clear()
+        h.media("pause")
+        self.assertTrue(h.press_in("Spotify.exe", "ctrl+s"))
+        self.assertEqual(self.env.pressed, [("media", "pause"), ("spotify.exe", "ctrl+s")])
+        for bad in (lambda: h.media("explode"), lambda: h.press_in("cmd /c calc", "x"),
+                    lambda: h.press_in("spotify.exe", "ctrl+s & calc"), lambda: h.press_in("spotify", "ctrl+s")):
+            with self.assertRaises(ValueError):
+                bad()
 
     def test_a_reload_while_a_command_runs_never_mixes_two_sets(self):
         add_skill(self.dir, "apps", CLAIMER.format(verb="open", score=2, sid="apps"))

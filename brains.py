@@ -109,9 +109,6 @@ def context_block(engine, text: str, fresh: bool = False) -> str:
         if more:
             parts.append("Other things you remember:\n" + "\n".join(
                 f"- {f['text']}" + (f" ({f['topic']})" if f["topic"] and f["topic"] not in f["text"] else "") for f in more))
-        playlists = list((engine.cfg.get("spotify_playlists") or {}).keys())
-        if playlists:
-            parts.append("The user's saved Spotify playlists: " + ", ".join(playlists))
         todos = mem.todos()[:12]
         if todos:
             parts.append("Open to-do items: " + "; ".join(todos))
@@ -188,7 +185,11 @@ class Skills:
             return sk.weather_report(e.cfg, args.get("day") or "today")
         if name == "open_website":
             return a.open_website(args["site"]) or a.google(args["site"])
-        if name == "play_media":
+        if name == "play_media":  # Spotify when its skill is added and on (unless YouTube was asked for), else YouTube
+            if (args.get("service") or "").lower() != "youtube":
+                on_spotify = e.skillset.run_tool("spotify_play", {"query": args["query"]})
+                if on_spotify is not None:
+                    return on_spotify
             return e.play(args["query"], args.get("service"))
         if name == "media_control":
             return a.media(args["action"]) or "Done."
@@ -239,8 +240,9 @@ TOOL_SPECS = [
     ("list_reminders", "List upcoming reminders.", {}),
     ("get_weather", "Weather for the user's city. day is 'today' or 'tomorrow'.", {"day": str}),
     ("open_website", "Open a website by name or URL in the browser.", {"site": str}),
-    ("play_media", "Play music or a video. service is 'youtube' or 'spotify' (optional). If the user names one of "
-                   "their saved Spotify playlists, pass its name as query and it starts in Spotify.", {"query": str, "service": str}),
+    ("play_media", "Play a song, playlist or video: on Spotify when the user has added the Spotify skill (a saved "
+                   "playlist's name works as query), otherwise YouTube. service 'youtube' always means YouTube.",
+     {"query": str, "service": str}),
     ("media_control", "Media keys: 'volume up', 'volume down', 'mute', 'pause', 'play', 'next', 'previous'.",
      {"action": str}),
     ("set_timer", "Start a countdown timer.", {"seconds": int, "label": str}),
