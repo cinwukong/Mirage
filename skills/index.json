@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "skills": [
+    {
+      "id": "apps",
+      "name": "App opening",
+      "version": "1.0.0",
+      "min_mirage": "3.2.0",
+      "summary": "Opens any app or game by name, even half-said, like “open uhh discord”.",
+      "try": "open Discord",
+      "icon": "apps",
+      "phrases": [
+        "open <app>",
+        "launch <app>",
+        "start <app>",
+        "play <game>"
+      ],
+      "suggest_for": [
+        "^(?:open|launch|fire up|boot up) (?!.*\\b(?:website|site|tab|page|window|timer)\\b).+"
+      ],
+      "always_tools": true,
+      "pages": [
+        {
+          "id": "apps",
+          "title": "Apps and nicknames"
+        }
+      ],
+      "settings": [
+        {
+          "key": "games_by_play",
+          "type": "toggle",
+          "label": "Open games when I say “play …”",
+          "default": true,
+          "help": "“Play Minecraft” opens the game instead of searching for it."
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "5fcea21451dd59e09dbd739a33fb7758a712a642b5c6ec639997cf0b27624051",
+          "size": 708
+        },
+        {
+          "path": "skill.py",
+          "sha256": "639b392e0c79a09edde467732bfd9cc223e908c98ffe4de7aca4f38cc2452668",
+          "size": 19861
+        }
+      ]
+    }
+  ]
+}

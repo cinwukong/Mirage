@@ -1,0 +1,371 @@
+"""
+Running skills: loading the installed ones, finding the one owner of a command, letting a skill ask you something,
+and offering skills' tools to the brain. Words used here are defined in GLOSSARY.md.
+
+A skill is a folder with skill.json (what it is) and skill.py, which defines:
+
+    class Skill:
+        def __init__(self, mirage): ...            # mirage: the helpers (see Helpers below)
+        def claim(self, text):                     # -> None, or (how sure 1-3, function that does it and returns
+            ...                                    #    what to say; "" to say nothing)
+        def tools(self): ...                       # optional: [(name, description, {argument: str})] for the brain
+        def run_tool(self, name, args): ...        # optional: -> text for the brain
+        def page(self, name): ...                  # optional: a page of the Skills screen, as data (see ui)
+        def action(self, name, payload): ...       # optional: a button or edit on that page -> text or a new page
+        def settings_changed(self, key): ...       # optional: one of its settings was changed in the app
+        def stop(self): ...                        # optional: called before the skill is unloaded
+
+skill.json may say: names (what you call its app: "spotify"), apps (its program: "spotify.exe"), always_tools (offer
+its tools to the brain every time), suggest_for (patterns of commands it would do, for suggestions), settings
+(simple settings the app shows) and pages.
+"""
+
+import importlib.util
+import json
+import re
+import time
+from pathlib import Path
+
+# What a skill may start. Each is passed to Windows as one name (never a command line), and only these shapes:
+# a Start-menu app's id: a Store app (Name_hash!App), a desktop app's id, or a path (known-folder GUID or drive)
+AUMID = re.compile(r"shell:AppsFolder\\(?:[A-Za-z]:\\)?(?!\\)[\w.\-!{}\\ ()+',#\[\]]{1,200}")
+STEAM = re.compile(r"steam://(?:rungameid|run)/\d{1,12}")
+EPIC = re.compile(r"com\.epicgames\.launcher://apps/[\w%.\-]{1,200}\?action=launch&silent=true")
+FILE_KINDS = (".lnk", ".url", ".exe", ".appref-ms")
+QUESTION_TIME = 60  # seconds an unanswered question from a skill stays open
+
+
+def launch_target_ok(target) -> bool:
+    """Whether a skill may start this: a Start-menu/Store app, a Steam or Epic game, or an existing shortcut or program
+    file on this PC. Never a command line, a network path or a web page (open_link is for those)."""
+    t = str(target or "")
+    if ".." in t or any(c in t for c in '"<>|^&;\r\n') and not EPIC.fullmatch(t):
+        return False
+    if AUMID.fullmatch(t):  # an app's own id; one that's a drive path is only a program or an app's folder
+        return not re.match(r"^shell:AppsFolder\\[A-Za-z]:", t) or t.endswith("\\") or t.lower().endswith(".exe")
+    if STEAM.fullmatch(t) or EPIC.fullmatch(t):
+        return True
+    if t.startswith("\\\\") or "://" in t or not re.match(r"^[A-Za-z]:\\", t):
+        return False
+    p = Path(t)
+    return p.suffix.lower() in FILE_KINDS and p.is_file()
+
+
+class Settings:
+    """A skill's settings, kept as JSON in its data folder."""
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        try:
+            self._d = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._d = {}
+
+    def get(self, key, default=None):
+        return self._d.get(key, default)
+
+    def set(self, key, value):
+        self._d[key] = value
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._d, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.path)
+
+
+class Helpers:
+    """The fixed set of things a skill may do (GLOSSARY: helpers)."""
+    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path):
+        self._s, self.id, self.data_dir = skills, sid, Path(data_dir)
+        self.settings = Settings(self.data_dir / "settings.json")
+
+    def say(self, text):
+        """Say something now (for a reply, return the text from claim's function instead)."""
+        self._s.env.say(text)
+
+    def ask(self, question, on_answer):
+        """Ask you something. Return what this returns (the question) as the reply; your next command goes to
+        on_answer(text) instead, which returns what to say. "Never mind" or a minute's silence drops the question."""
+        self._s._pending = (self.id, on_answer, time.time() + QUESTION_TIME)
+        return question
+
+    def start(self, target):
+        """Start an app or game (see launch_target_ok). Raises ValueError for anything else."""
+        if not launch_target_ok(target):
+            raise ValueError(f"Mirage won't start {target!r}.")
+        self._s.env.start(target)
+
+    def open_link(self, url):
+        if not re.match(r"^https?://[^\s\"<>]+$", str(url or "")):
+            raise ValueError("Only web links can be opened.")
+        self._s.env.open_link(url)
+
+    def choose(self, prompt, options):
+        """Ask the brain to pick one of options for prompt. -> one of options, or None (no brain, or no good pick)."""
+        return self._s.env.choose(prompt, list(options))
+
+    def log(self, msg):
+        self._s.env.log(f"[{self.id}] {msg}")
+
+
+class _Loaded:
+    """One consistent set of loaded skills. load() replaces it whole, so a command handled while skills are being
+    (re)loaded sees the old set or the new one, never half of each."""
+    def __init__(self, skills=None, helpers=None, problems=None):
+        self.skills = skills or {}      # id -> (manifest, Skill)
+        self.helpers = helpers or {}    # id -> its Helpers
+        self.problems = problems or {}  # id -> why it couldn't load
+
+    def name(self, sid):
+        return self.skills[sid][0].get("name", sid) if sid in self.skills else sid
+
+    def says(self, sid, key) -> list:
+        """A list from a skill's skill.json (names, apps, phrases...)."""
+        return list(self.skills[sid][0].get(key, [])) if sid in self.skills else []
+
+
+class SkillSet:
+    def __init__(self, store, env, off=lambda: set()):
+        """store: skillstore.Store. env: what Mirage gives skills (say, start, open_link, choose, log, foreground).
+        off(): the ids of skills you switched off."""
+        self.store, self.env, self.off = store, env, off
+        self._now = _Loaded()
+        self._pending = None  # (id, on_answer, until): a question a skill asked
+        self._owners_path = Path(store.folder) / "owners.json"
+
+    @property
+    def loaded(self) -> dict:
+        """id -> (manifest, Skill) for every skill that loaded."""
+        return self._now.skills
+
+    # ---- loading ----
+    def load(self):
+        """(Re)load every installed skill. One that fails is left out, with the reason in problems()."""
+        new, off = _Loaded(), set(self.off() or ())
+        for sid, record in self.store.installed().items():
+            if sid in off:
+                continue  # a switched-off skill's code doesn't run at all
+            folder = Path(self.store.folder) / sid
+            try:
+                manifest = dict(record)
+                manifest.update(json.loads((folder / "skill.json").read_text(encoding="utf-8")))
+                manifest["id"] = sid
+                spec = importlib.util.spec_from_file_location(f"mirage_skill_{sid}", folder / "skill.py")
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                helpers = Helpers(self, sid, self.store.data_dir(sid))
+                new.skills[sid] = (manifest, module.Skill(helpers))
+                new.helpers[sid] = helpers
+            except Exception as e:
+                new.problems[sid] = f"{type(e).__name__}: {e}"
+                self.env.log(f"Skill {sid} couldn't load: {e}")
+        old, self._now, self._pending = self._now, new, None
+        self._stop(old)
+
+    def unload(self):
+        old, self._now, self._pending = self._now, _Loaded(), None
+        self._stop(old)
+
+    def _stop(self, now):
+        for sid, (_, sk) in list(now.skills.items()):
+            try:
+                if hasattr(sk, "stop"):
+                    sk.stop()
+            except Exception as e:
+                self.env.log(f"Skill {sid} didn't stop cleanly: {e}")
+
+    def problems(self) -> dict:
+        return dict(self._now.problems)
+
+    def _active(self, now):
+        off = set(self.off() or ())
+        return [(sid, m, sk) for sid, (m, sk) in now.skills.items() if sid not in off]
+
+    def _safe(self, now, sid, fn, *args):
+        """Run a skill's code; if it breaks, say so instead of breaking Mirage."""
+        try:
+            r = fn(*args)
+            return "" if r is None else str(r)
+        except Exception as e:
+            self.env.log(f"Skill {sid} failed: {type(e).__name__}: {e}")
+            return f"Sorry, something went wrong in the {now.name(sid)} skill. The log says what."
+
+    # ---- commands ----
+    def waiting(self) -> bool:
+        """A skill asked you something and is waiting for the answer."""
+        p = self._pending
+        if p and time.time() > p[2]:
+            self._pending = p = None
+        return p is not None
+
+    def forget_question(self):
+        self._pending = None
+
+    def handle(self, text):
+        """What to say for a command a skill owns ("" = done, nothing to say), or None when no skill owns it."""
+        now = self._now
+        t = " ".join(str(text or "").lower().split())
+        if self.waiting():
+            sid, on_answer, _ = self._pending
+            self._pending = None
+            return self._safe(now, sid, on_answer, t)
+        claims = []
+        for sid, _, sk in self._active(now):
+            try:
+                c = sk.claim(t)
+            except Exception as e:
+                self.env.log(f"Skill {sid} couldn't look at {t!r}: {e}")
+                continue
+            if c:
+                claims.append((int(c[0]), sid, c[1]))
+        if not claims:
+            return None
+        best = self._one_owner(now, t, claims)
+        if len(best) == 1:
+            return self._safe(now, best[0][1], best[0][2])
+        names = [now.name(c[1]) for c in best]
+        key = t.split()[0]
+
+        def answer(reply):
+            pick = next((c for c, n in zip(best, names) if n.lower() in reply or c[1] in reply), None)
+            if pick is None:
+                return "I didn't catch which one. Say the command again."
+            owners = self._owners()
+            owners[key] = pick[1]
+            self._owners_path.parent.mkdir(parents=True, exist_ok=True)
+            self._owners_path.write_text(json.dumps(owners, indent=2), encoding="utf-8")
+            return self._safe(now, pick[1], pick[2])
+        self._pending = ("", answer, time.time() + QUESTION_TIME)
+        return f"Should {', '.join(names[:-1])} or {names[-1]} do that? I'll remember."
+
+    def _one_owner(self, now, t, claims):
+        """GLOSSARY, owner: the app you named wins (however sure the others are), then the app you're using, then the
+        surest claim, then the answer you gave before for this kind of command (its first word: "play", "pause")."""
+        named = [c for c in claims if any(re.search(rf"\b{re.escape(n.lower())}\b", t) for n in now.says(c[1], "names"))]
+        best = named or claims
+        if len(best) > 1:
+            front = (self.env.foreground() or "").lower()
+            infront = [c for c in best if front and front in [a.lower() for a in now.says(c[1], "apps")]]
+            best = infront or best
+        top = max(c[0] for c in best)
+        best = [c for c in best if c[0] == top]
+        if len(best) > 1:
+            before = self._owners().get(t.split()[0])
+            best = [c for c in best if c[1] == before] or best
+        return best
+
+    def _owners(self) -> dict:
+        try:
+            return json.loads(self._owners_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    # ---- the brain ----
+    def tools(self, text) -> list:
+        """The skills' tools the brain gets for this command: from skills whose app you named or is in front, and
+        from skills that always offer theirs (App opening: opening any app is its whole job). text None: every
+        skill's tools (Claude Code keeps one session, so it gets them all)."""
+        now = self._now
+        t, front = str(text or "").lower(), (self.env.foreground() or "").lower() if text is not None else ""
+        out = []
+        for sid, m, sk in self._active(now):
+            if not hasattr(sk, "tools"):
+                continue
+            seen = text is None or m.get("always_tools") or front in [a.lower() for a in m.get("apps", [])] or any(
+                re.search(rf"\b{re.escape(n.lower())}\b", t) for n in m.get("names", []))
+            if seen:
+                out += self._safe_tools(sid, sk)
+        return out
+
+    def _safe_tools(self, sid, sk):
+        try:
+            return list(sk.tools())
+        except Exception as e:
+            self.env.log(f"Skill {sid} tools failed: {e}")
+            return []
+
+    def run_tool(self, name, args):
+        """Run a skill's tool for the brain: its answer, or None when no skill has a tool by that name."""
+        now = self._now
+        for sid, _, sk in self._active(now):
+            if hasattr(sk, "run_tool") and name in [t[0] for t in self._safe_tools(sid, sk)]:
+                return self._safe(now, sid, sk.run_tool, name, dict(args or {}))
+        return None
+
+    def suggest(self, text, catalog):
+        """The name of a skill you haven't added that would do this command, or None (GLOSSARY: suggestion)."""
+        t, here = str(text or "").lower(), set(self.store.installed())
+        for s in catalog or []:
+            if s.get("id") in here:
+                continue
+            for pattern in s.get("suggest_for", []):
+                try:
+                    if re.search(pattern, t):
+                        return s.get("name") or s.get("id")
+                except re.error:
+                    continue
+        return None
+
+    # ---- the Skills screen ----
+    def info(self) -> list:
+        """The installed skills for the Skills page: id, name, version, summary, try, icon, on, problem, pages,
+        phrases, settings."""
+        now, off = self._now, set(self.off() or ())
+        out = []
+        for sid, record in self.store.installed().items():
+            m = now.skills.get(sid, (record, None))[0]
+            out.append({"id": sid, "name": m.get("name", sid), "version": record.get("version", ""),
+                        "summary": m.get("summary", ""), "try": m.get("try", ""), "icon": m.get("icon", "apps"),
+                        "on": sid not in off, "problem": now.problems.get(sid, ""),
+                        "pages": m.get("pages", []), "phrases": m.get("phrases", []),
+                        "settings": self._settings_view(now, sid)})
+        return out
+
+    def _settings_view(self, now, sid) -> list:
+        """The simple settings a skill declares in skill.json, with their values: [{key, type, label, help, options,
+        value}]. Types: toggle, text, choice."""
+        if sid not in now.skills:
+            return []
+        values = now.helpers[sid].settings
+        return [dict(s, value=values.get(s["key"], s.get("default")))
+                for s in now.skills[sid][0].get("settings", []) if "key" in s]
+
+    def set_setting(self, sid, key, value):
+        now = self._now
+        rows = {s["key"]: s for s in self._settings_view(now, sid)}
+        if key not in rows:
+            raise ValueError("That setting isn't there (is the skill switched on and working?).")
+        kind = rows[key].get("type", "text")
+        if kind == "toggle":
+            value = bool(value)
+        elif kind == "choice":
+            if value not in [o[0] if isinstance(o, list) else o for o in rows[key].get("options", [])]:
+                raise ValueError("Not one of the choices.")
+        else:
+            value = str(value or "")[:200]
+        now.helpers[sid].settings.set(key, value)  # the skill reads it from here
+        sk = now.skills[sid][1]
+        if hasattr(sk, "settings_changed"):
+            self._safe(now, sid, sk.settings_changed, key)
+
+    def page(self, sid, name):
+        """A page of a skill's settings, as data (see the Skills page in web/app.js)."""
+        now = self._now
+        sk = now.skills.get(sid, (None, None))[1]
+        if sk is None or not hasattr(sk, "page"):
+            return {"title": name, "intro": "This isn't available right now: the skill didn't start. The log says why.",
+                    "items": []}
+        try:
+            return sk.page(name)
+        except Exception as e:
+            self.env.log(f"Skill {sid} page {name} failed: {e}")
+            return {"title": name, "intro": "This page couldn't be shown. The log says why.", "items": []}
+
+    def action(self, sid, name, payload):
+        now = self._now
+        sk = now.skills.get(sid, (None, None))[1]
+        if sk is None or not hasattr(sk, "action"):
+            return "That isn't available right now."
+        try:
+            return sk.action(name, payload or {})
+        except Exception as e:
+            self.env.log(f"Skill {sid} action {name} failed: {e}")
+            return f"That didn't work: {e}"

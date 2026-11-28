@@ -3,6 +3,12 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.2.0
+- Skills are here. Add only what you use from the Skills page; each skill updates by itself, separately from me.
+- The first skill is App opening. It opens any app or game by name, even half-said or misheard (“open uhh this cord” opens Discord), finds Store apps and Steam and Epic games too, and “play” opens a game. When two apps fit, it asks once and remembers. Give apps nicknames on its Apps page.
+- Opening apps is no longer built in, so add App opening to keep it: I offer it once now, and it's always on the Skills page. Your own app names under Shortcuts and opening websites still work as before.
+- When two skills could do the same thing, I ask you once which one and remember it. If a skill you haven't added would do what you asked, I tell you.
+
 ## 3.1.0
 - A new look: calm dark purple, with gold only where it matters, clearer text and new fonts.
 - Home has a big status pill with the microphone button next to it, a small orb that only moves while I listen, think or speak, suggestions, and a "Quiet for an hour" button.

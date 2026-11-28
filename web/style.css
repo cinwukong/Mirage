@@ -393,3 +393,20 @@ textarea.report { margin: 0 20px 20px; width: auto; font: 12px/1.4 Consolas, mon
   .group-btn { width: auto; min-height: 44px; }
   .group-btn small { display: none; }
 }
+
+/* 3.2: skills you can add, a skill's page, the picker */
+.skill.addable { background: #161220; border-color: #261f33; }
+.skill-more .row { padding: 6px 0; min-height: 0; border-top: 0; }
+.setup-card.wide { width: min(760px, 100%); }
+.page-list { max-height: min(52vh, 520px); overflow-y: auto; margin-top: 12px; }
+.setup-card .page-list li input[type=text] { width: 200px; height: 38px; flex: 0 0 auto; }
+.sub-line { display: block; color: var(--muted); font-size: 13px; }
+.pick-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.setup-card label.pick { display: flex; align-items: center; gap: 12px; margin: 0; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--sunk); cursor: pointer; font-weight: 400; }
+.setup-card label.pick:hover { border-color: #4a3d66; }
+.pick input { width: 18px; height: 18px; accent-color: var(--violet); flex: 0 0 auto; cursor: pointer; }
+.pick .skill-icon { flex: 0 0 36px; height: 36px; }
+.pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pick-text small { color: var(--muted); font-size: 14px; }
+.skill-foot .head-actions { gap: 8px; }

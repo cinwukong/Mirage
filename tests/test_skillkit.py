@@ -1,0 +1,214 @@
+"""Running skills (skillkit.SkillSet): which skill owns a command (the one-owner rule), a skill asking you something,
+the tools the brain is offered, suggestions, and what a skill may start."""
+import json
+import shutil
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import skillkit  # noqa: E402
+import skillstore  # noqa: E402
+
+
+def add_skill(folder, sid, code, **manifest):
+    d = Path(folder) / sid
+    d.mkdir(parents=True)
+    (d / "skill.py").write_text(textwrap.dedent(code), encoding="utf-8")
+    (d / "skill.json").write_text(json.dumps(dict({"id": sid, "name": sid.title()}, **manifest)), encoding="utf-8")
+    (d / "installed.json").write_text(json.dumps({"id": sid, "name": sid.title(), "version": "1.0.0"}), encoding="utf-8")
+
+
+# a skill that claims "<verb> <thing>" with a fixed score, and says what it did
+CLAIMER = """
+class Skill:
+    def __init__(self, mirage):
+        self.m = mirage
+    def claim(self, text):
+        if text.startswith("{verb} "):
+            return {score}, lambda: "{sid} did " + text
+"""
+
+
+class Env:
+    """What Mirage gives skills, recorded."""
+    def __init__(self):
+        self.said, self.started, self.links, self.logs = [], [], [], []
+        self.front = ""
+
+    def say(self, text):
+        self.said.append(text)
+
+    def start(self, target):
+        self.started.append(target)
+
+    def open_link(self, url):
+        self.links.append(url)
+
+    def choose(self, prompt, options):
+        return options[0] if options else None
+
+    def log(self, msg):
+        self.logs.append(msg)
+
+    def foreground(self):
+        return self.front
+
+
+class SkillSetTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.env = Env()
+        self.store = skillstore.Store(self.dir, lambda url: b"", "https://example.test/", "3.2.0")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def skills(self, off=()):
+        s = skillkit.SkillSet(self.store, self.env, off=lambda: set(off))
+        s.load()
+        return s
+
+    def test_the_skill_that_claims_a_command_carries_it_out(self):
+        add_skill(self.dir, "apps", CLAIMER.format(verb="open", score=2, sid="apps"))
+        s = self.skills()
+        self.assertEqual(s.handle("open discord"), "apps did open discord")
+        self.assertIsNone(s.handle("what time is it"))
+
+    def test_the_surest_claim_wins(self):
+        add_skill(self.dir, "apps", CLAIMER.format(verb="play", score=1, sid="apps"))
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=2, sid="spotify"))
+        self.assertEqual(self.skills().handle("play lofi"), "spotify did play lofi")
+
+    def test_on_a_tie_the_app_you_named_wins_then_the_app_in_front(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="pause", score=2, sid="spotify"), names=["spotify"], apps=["spotify.exe"])
+        add_skill(self.dir, "browser", CLAIMER.format(verb="pause", score=2, sid="browser"), names=["browser", "youtube"], apps=["chrome.exe"])
+        s = self.skills()
+        self.assertEqual(s.handle("pause youtube"), "browser did pause youtube")
+        self.env.front = "spotify.exe"
+        self.assertEqual(s.handle("pause it"), "spotify did pause it")
+
+    def test_the_app_you_named_wins_even_over_a_surer_skill(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), names=["spotify"])
+        add_skill(self.dir, "apps", CLAIMER.format(verb="play", score=3, sid="apps"))
+        self.assertEqual(self.skills().handle("play lofi on spotify"), "spotify did play lofi on spotify")
+
+    def test_a_reload_while_a_command_runs_never_mixes_two_sets(self):
+        add_skill(self.dir, "apps", CLAIMER.format(verb="open", score=2, sid="apps"))
+        s = self.skills()
+        before = s._now
+        s.load()
+        self.assertIsNot(s._now, before)            # replaced whole ...
+        self.assertEqual(sorted(before.skills), ["apps"])  # ... and the old set is left as it was for whoever has it
+        self.assertEqual(s.page("nope", "apps")["items"], [])  # a page of a skill that isn't there says so
+
+    def test_otherwise_mirage_asks_once_and_remembers(self):
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="pause", score=2, sid="spotify"))
+        add_skill(self.dir, "browser", CLAIMER.format(verb="pause", score=2, sid="browser"))
+        s = self.skills()
+        question = s.handle("pause the music")
+        self.assertIn("Spotify", question)
+        self.assertIn("Browser", question)
+        self.assertEqual(s.handle("browser"), "browser did pause the music")
+        self.assertEqual(self.skills().handle("pause the video"), "browser did pause the video")  # remembered, after a restart too
+
+    def test_a_skill_can_ask_you_something(self):
+        add_skill(self.dir, "apps", """
+        class Skill:
+            def __init__(self, mirage):
+                self.m = mirage
+            def claim(self, text):
+                if text == "open minecraft":
+                    return 2, lambda: self.m.ask("Minecraft or Minecraft Launcher?", lambda answer: "Opening " + answer)
+        """)
+        s = self.skills()
+        self.assertEqual(s.handle("open minecraft"), "Minecraft or Minecraft Launcher?")
+        self.assertTrue(s.waiting())
+        self.assertEqual(s.handle("the launcher"), "Opening the launcher")
+        self.assertFalse(s.waiting())
+        s.handle("open minecraft")
+        s.forget_question()  # "never mind"
+        self.assertIsNone(s.handle("the launcher"))
+
+    def test_a_skill_that_breaks_doesnt_break_mirage(self):
+        add_skill(self.dir, "apps", """
+        class Skill:
+            def __init__(self, mirage):
+                pass
+            def claim(self, text):
+                return 2, lambda: 1 / 0
+        """)
+        add_skill(self.dir, "broken", "this is not python")
+        s = self.skills()
+        self.assertIn("went wrong", s.handle("open discord"))
+        self.assertIn("broken", [k for k, v in s.problems().items()])
+        self.assertTrue(self.env.logs)
+
+    def test_a_switched_off_skill_isnt_asked(self):
+        add_skill(self.dir, "apps", CLAIMER.format(verb="open", score=2, sid="apps"))
+        self.assertIsNone(self.skills(off=["apps"]).handle("open discord"))
+
+    def test_a_switched_off_skills_code_doesnt_even_run(self):
+        add_skill(self.dir, "apps", "raise SystemExit('should not run')")
+        s = self.skills(off=["apps"])
+        self.assertEqual((s.loaded, s.problems()), ({}, {}))
+        self.assertFalse(s.info()[0]["on"])
+
+    def test_the_brain_sees_a_skills_tools_only_when_its_app_is_named_or_in_front(self):
+        tools = """
+        class Skill:
+            def __init__(self, mirage):
+                pass
+            def claim(self, text):
+                return None
+            def tools(self):
+                return [("{name}", "Does it.", {{"x": str}})]
+            def run_tool(self, name, args):
+                return "ran " + name + " " + args["x"]
+        """
+        add_skill(self.dir, "spotify", tools.format(name="spotify_play"), names=["spotify"], apps=["spotify.exe"])
+        add_skill(self.dir, "apps", tools.format(name="open_app"), always_tools=True)
+        s = self.skills()
+        self.assertEqual([t[0] for t in s.tools("what's the weather")], ["open_app"])
+        self.assertEqual(sorted(t[0] for t in s.tools("play something on spotify")), ["open_app", "spotify_play"])
+        self.env.front = "Spotify.exe"
+        self.assertIn("spotify_play", [t[0] for t in s.tools("next one")])
+        self.assertEqual(s.run_tool("spotify_play", {"x": "lofi"}), "ran spotify_play lofi")
+        self.assertIsNone(s.run_tool("nobody_has_this", {}))
+
+    def test_a_skill_you_havent_added_is_suggested_for_what_it_does(self):
+        catalog = [{"id": "apps", "name": "App opening", "suggest_for": [r"^(?:open|launch) .+"]},
+                   {"id": "weather", "name": "Weather", "suggest_for": [r"\bweather\b"]}]
+        s = self.skills()
+        self.assertEqual(s.suggest("open discord", catalog), "App opening")
+        self.assertIsNone(s.suggest("tell me a joke", catalog))
+        add_skill(self.dir, "apps", CLAIMER.format(verb="open", score=2, sid="apps"))
+        self.assertIsNone(self.skills().suggest("open discord", catalog))  # already added
+
+
+class LaunchTargetTest(unittest.TestCase):
+    def test_what_a_skill_may_start(self):
+        ok = ["shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+              "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+              "steam://rungameid/730",
+              "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true",
+              # real Start-menu app IDs: a known-folder path, a desktop app's own id, a folder on a drive
+              "shell:AppsFolder\\{6D809377-6AF0-444B-8957-A3773F02200E}\\obs-studio\\bin\\64bit\\obs64.exe",
+              "shell:AppsFolder\\com.squirrel.Discord.Discord",
+              "shell:AppsFolder\\C:\\Users\\me\\AppData\\Local\\Roblox\\Versions\\version-8d7a1009c17e4ff8\\",
+              "shell:AppsFolder\\Microsoft.Office.WINWORD.EXE.15"]
+        bad = ["cmd /c del *", "steam://rungameid/730;calc", "shell:AppsFolder\\..\\..\\cmd.exe", "file:///C:/x.bat",
+               "https://example.com", "\\\\server\\share\\run.exe", "com.epicgames.launcher://apps/x?action=install",
+               "shell:AppsFolder\\roblox-player://1+foo/:bar+launchmode:app", "shell:AppsFolder\\\\\\server\\x.exe",
+               "shell:AppsFolder\\x\" & calc",
+               "shell:AppsFolder\\C:\\Users\\Public\\x\\evil.hta"]  # a drive path is only a program or an app's folder
+        for t in ok:
+            self.assertTrue(skillkit.launch_target_ok(t), t)
+        for t in bad:
+            self.assertFalse(skillkit.launch_target_ok(t), t)
+
+
+if __name__ == "__main__":
+    unittest.main()

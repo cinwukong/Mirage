@@ -127,6 +127,8 @@ class Bridge:
             "update_available": a.update_available,
             "whats_new": a.whats_new_pending,
             "name": e.memory.name(),
+            "skills": e.skillset.info(),
+            "catalog": e.skill_catalog,
         }
 
     # ---- what's new ----
@@ -460,6 +462,81 @@ class Bridge:
                 self._phrase_lock.release()
         threading.Thread(target=work, daemon=True).start()
 
+
+    # ---- skills (GLOSSARY.md): the Skills page and the picker ----
+    OFFLINE = "Connect to the internet to add skills."
+
+    def skills_catalog(self):
+        """The catalog, freshly downloaded: {ok, catalog, error}. Offline: the last copy, and why."""
+        import skillstore
+        e = self._app.engine
+        try:
+            return {"ok": True, "catalog": e.refresh_skill_catalog()}
+        except skillstore.Offline as ex:
+            M.log(f"Skill list unavailable: {ex}")
+            return {"ok": False, "catalog": e.skill_catalog, "error": self.OFFLINE}
+
+    def skill_install(self, sid):
+        """Add (or update) a skill: {message} or {error}, and the installed skills."""
+        import skillstore
+        e = self._app.engine
+        try:
+            rec = e.skill_store.install(str(sid))
+        except skillstore.Offline:
+            return {"error": self.OFFLINE, "installed": e.skillset.info()}
+        except skillstore.BadSkill as ex:
+            return {"error": str(ex), "installed": e.skillset.info()}
+        e.skillset.load()
+        try:
+            e.refresh_skill_catalog()
+        except skillstore.Offline:
+            pass
+        M.log(f"Skill added: {rec.get('name')} {rec.get('version')}")
+        problem = e.skillset.problems().get(str(sid))
+        if problem:
+            return {"error": f"{rec.get('name')} was added but couldn't start: {problem}", "installed": e.skillset.info()}
+        tip = e.skillset.loaded.get(str(sid), ({}, None))[0].get("try")
+        return {"message": f"{rec.get('name')} added." + (f" Try: “mirage, {tip}”." if tip else ""),
+                "installed": e.skillset.info(), "catalog": e.skill_catalog}
+
+    def skill_remove(self, sid):
+        import skillstore
+        e, sid = self._app.engine, str(sid)
+        try:
+            e.skill_store.remove(sid)
+        except (skillstore.BadSkill, OSError) as ex:
+            return {"error": f"It couldn't be removed: {ex}", "installed": e.skillset.info()}
+        e.skillset.load()
+        e.update_config({"skills_off": [x for x in e.cfg.get("skills_off") or [] if x != sid]})
+        return {"installed": e.skillset.info()}
+
+    def skill_toggle(self, sid, on):
+        e, sid = self._app.engine, str(sid)
+        off = [x for x in e.cfg.get("skills_off") or [] if x != sid] + ([] if on else [sid])
+        e.update_config({"skills_off": off})
+        e.skillset.load()  # a switched-off skill isn't loaded at all, so switching changes what's running
+        return {"installed": e.skillset.info()}
+
+    def skill_setting(self, sid, key, value):
+        e = self._app.engine
+        try:
+            e.skillset.set_setting(str(sid), str(key), value)
+        except ValueError as ex:
+            return {"error": str(ex), "installed": e.skillset.info()}
+        return {"installed": e.skillset.info()}
+
+    def skill_page(self, sid, name):
+        return self._app.engine.skillset.page(str(sid), str(name))
+
+    def skill_action(self, sid, name, payload=None):
+        """A button or an edit on a skill's page: the page as it is now, or a message."""
+        r = self._app.engine.skillset.action(str(sid), str(name), payload or {})
+        return r if isinstance(r, dict) else {"message": str(r or "")}
+
+    def skills_picked(self):
+        """The picker has been shown (it only opens by itself once)."""
+        self._app.engine.update_config({"skills_picked": True})
+        return True
 
     # ---- brain ----
     def test_brain(self):

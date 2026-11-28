@@ -99,6 +99,7 @@ async function boot() {
   show(S.start_page || "home");
   if (C().setup_done === false) openSetup();
   else if (S.whats_new && S.whats_new.length) openNews(S.whats_new, true);
+  else if (!C().skills_picked) openPicker();  // once, for everyone who had Mirage before skills
   poll();
   setInterval(renderQuiet, 30000);
 }
@@ -373,7 +374,7 @@ async function fillChats(ul, q) {
 }
 
 /* ------------------------------------------------------------------ skills */
-/* In 3.1 these are Mirage's built-in abilities. The skill store (3.2) turns them into skills you add. */
+/* Mirage's built-in command groups (GLOSSARY: built-in), until a skill takes each one over. */
 const CORE = ["mirage", "memory", "quiet", "time", "greetings", "facts"];
 const SKILL_INFO = {
   todos: ["list", "Add to your to-do list, read it out and check things off."],
@@ -403,7 +404,7 @@ const SKILL_MORE = {
   play: () => [h("div", { class: "line-row" }, h("span", {}, "“Play …” uses"),
     segEl([["youtube", "YouTube"], ["spotify", "Spotify"]], C().music_service || "youtube", v => setCfg({ music_service: v }).then(renderSkills), "Music service"))],
   spotify: () => [h("div", { class: "line-row" }, h("p", {}, "Your saved playlists are under Shortcuts."), btn("Go to Shortcuts", () => show("shortcuts")))],
-  open: () => [h("div", { class: "line-row" }, h("p", {}, "Give websites and apps your own names under Shortcuts."), btn("Go to Shortcuts", () => show("shortcuts")))],
+  open: () => [h("div", { class: "line-row" }, h("p", {}, "Give websites your own names under Shortcuts. Apps: the App opening skill."), btn("Go to Shortcuts", () => show("shortcuts")))],
 };
 const cleanExample = e => e.replace(/\s*\(.*?\)\s*/g, " ").trim();
 function setBuiltin(id, on) {
@@ -411,38 +412,136 @@ function setBuiltin(id, on) {
   if (!on) next.push(id);
   return setCfg({ builtins_off: next }).then(() => { renderSkills(); renderChips(); });
 }
+/* the catalog: fetched when the Skills page or the picker needs it */
+let catalogState = { loading: false, ok: null, error: "" };
+function loadCatalog() {
+  if (catalogState.loading) return;
+  catalogState.loading = true;
+  api().skills_catalog()
+    .then(r => { S.catalog = r.catalog || []; catalogState = { loading: false, ok: !!r.ok, error: r.error || "" }; })
+    .catch(() => { catalogState = { loading: false, ok: false, error: "Connect to the internet to add skills." }; })
+    .finally(() => { if (page === "skills") renderSkills(); if (!$("#picker").hidden) renderPicker(); if (SETUP_STEPS[setupStep] === "skills") renderSetup(); });
+}
+function afterSkills(r) {
+  if (!r) return r;
+  if (r.installed) S.skills = r.installed;
+  if (r.catalog) S.catalog = r.catalog;
+  if (r.error) toast(r.error, 5000); else if (r.message) toast(r.message, 4000);
+  if (page === "skills") renderSkills();
+  renderChips();
+  return r;
+}
+const adding = new Set();  // skills being downloaded right now
+function addSkill(id) {
+  adding.add(id);
+  if (page === "skills") renderSkills();
+  return api().skill_install(id)
+    .catch(e => ({ error: "That skill couldn't be added: " + (e && e.message || "something went wrong") + "." }))
+    .then(r => { adding.delete(id); return afterSkills(r); });
+}
+/* "play …" said by two installed skills: each card says so (Mirage asks which, once) */
+function overlaps() {
+  const by = {}, out = {};
+  for (const sk of S.skills || []) for (const p of sk.phrases || []) {
+    const k = p.replace(/<[^>]+>/g, "…");
+    (by[k] = by[k] || []).push(sk);
+  }
+  for (const [k, list] of Object.entries(by)) if (list.length > 1)
+    for (const sk of list) (out[sk.id] = out[sk.id] || []).push({ phrase: k, other: list.find(o => o.id !== sk.id).name });
+  return out;
+}
+function skillSettingRow(sk, st) {
+  const save = v => api().skill_setting(sk.id, st.key, v).then(r => { afterSkills(r); if (!r.error) saved(); });
+  let ctl;
+  if (st.type === "toggle") ctl = toggleEl(!!st.value, save, st.label);
+  else if (st.type === "choice") ctl = selectEl((st.options || []).map(o => Array.isArray(o) ? o : [o, o]), st.value, save, [], st.label);
+  else {
+    ctl = h("input", { type: "text", "aria-label": st.label, autocomplete: "off" });
+    ctl.value = st.value || "";
+    ctl.addEventListener("change", () => save(ctl.value));
+  }
+  return row(st.label, st.help || "", ctl);
+}
+function skillCard(sk) {
+  const entry = (S.catalog || []).find(c => c.id === sk.id) || {};
+  const key = "skill:" + sk.id, open = skillsOpen.has(key), moreId = "smore-" + sk.id;
+  const clash = (overlaps()[sk.id] || [])[0];
+  return h("article", { class: "card skill" + (sk.on ? "" : " off") },
+    h("div", { class: "skill-top" },
+      h("div", { class: "skill-icon" }, icon(sk.icon || "apps")),
+      h("div", { class: "skill-text" }, h("h3", {}, sk.name), sk.summary ? h("p", {}, sk.summary) : null,
+        sk.try ? h("p", { class: "try" }, "Try: ", h("q", {}, sk.try)) : null,
+        sk.problem ? h("p", { class: "state bad" }, "It couldn't start: " + sk.problem) : null,
+        clash ? h("p", { class: "note-line" }, "“" + clash.phrase + "” is also something " + clash.other + " does: Mirage asks you which, once.") : null),
+      toggleEl(sk.on, v => api().skill_toggle(sk.id, v).then(afterSkills), sk.name)),
+    h("div", { class: "skill-foot" },
+      h("span", { class: "state-txt" }, (sk.on ? "On" : "Off") + " · version " + sk.version),
+      h("div", { class: "head-actions" },
+        entry.update ? btn(adding.has(sk.id) ? "Updating…" : "Update to " + entry.version, () => addSkill(sk.id), "primary small") : null,
+        h("button", { class: "btn small", "aria-expanded": open ? "true" : "false", "aria-controls": moreId,
+          onclick: () => { open ? skillsOpen.delete(key) : skillsOpen.add(key); renderSkills(); } }, "Settings", icon("chevron")))),
+    open ? h("div", { class: "skill-more", id: moreId },
+      ...(sk.settings || []).map(st => skillSettingRow(sk, st)),
+      ...(sk.pages || []).map(pg => h("div", { class: "line-row" }, h("b", {}, pg.title), btn("Open", () => openSkillPage(sk.id, pg.id, pg.title)))),
+      h("div", { class: "line-row" }, h("span"),
+        sureBtn("Remove skill", "Click again to remove", () => api().skill_remove(sk.id).then(r => { afterSkills(r); toast(sk.name + " removed."); })))) : null);
+}
+function catalogCard(c) {
+  return h("article", { class: "card skill addable" },
+    h("div", { class: "skill-top" },
+      h("div", { class: "skill-icon" }, icon(c.icon || "apps")),
+      h("div", { class: "skill-text" }, h("h3", {}, c.name), c.summary ? h("p", {}, c.summary) : null)),
+    h("div", { class: "skill-foot" },
+      h("span", { class: "state-txt" }, c.fits === false ? "Needs Mirage " + c.min_mirage + " or newer" : "Version " + c.version),
+      c.fits === false ? null : btn(adding.has(c.id) ? "Adding…" : "Add", () => addSkill(c.id), "primary", "Add " + c.name)));
+}
 function renderSkills() {
   const box = $("#skillsBox");
   const scroll = box.parentElement.scrollTop;
   box.textContent = "";
-  const off = C().builtins_off || [];
-  const groups = S.builtins || [];
-  const skills = groups.filter(g => !CORE.includes(g[0])), core = groups.filter(g => CORE.includes(g[0]));
-  const onCount = skills.filter(g => !off.includes(g[0])).length;
+  if (catalogState.ok === null) loadCatalog();
+  const installed = S.skills || [];
+  const addable = (S.catalog || []).filter(c => !installed.some(s => s.id === c.id));
   box.append(h("div", { class: "page-head" },
-    h("div", {}, h("h1", {}, "Skills"), h("p", { class: "lede" }, "What Mirage can do by itself. Turn off what gets in the way: what you say then goes to your shortcuts or the brain.")),
-    h("span", { class: "muted" }, onCount + " of " + skills.length + " on")));
+    h("div", {}, h("h1", {}, "Skills"), h("p", { class: "lede" }, "Skills teach Mirage to work with your apps. Add only what you use; each one updates by itself.")),
+    h("div", { class: "head-actions" }, h("span", { class: "muted" }, installed.length === 1 ? "1 skill added" : installed.length + " skills added"),
+      btn("Pick skills", () => openPicker()))));
 
+  box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "addedH" },
+    h("h2", { class: "label", id: "addedH" }, "Added"),
+    installed.length ? h("div", { class: "skill-grid" }, installed.map(skillCard))
+      : h("div", { class: "empty" }, "No skills yet. Mirage can still talk, remember things and run your shortcuts. Add a skill below.")));
+
+  let more;
+  if (addable.length) more = h("div", { class: "skill-grid" }, addable.map(catalogCard));
+  else if (catalogState.loading || catalogState.ok === null) more = h("p", { class: "note-line" }, "Looking for skills…");
+  else if (!catalogState.ok) more = h("div", { class: "empty" }, "Connect to the internet to see the skills you can add. ",
+    btn("Try again", () => { catalogState.ok = null; renderSkills(); }));
+  else more = h("div", { class: "empty" }, "You have every skill there is. New ones show up here.");
+  box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "moreH" },
+    h("div", { class: "page-head" }, h("h2", { class: "label", id: "moreH" }, "Add more"), h("p", { class: "note-line" }, "Made for Mirage")), more));
+
+  // the built-in groups still inside Mirage, until a skill takes each one over
+  const off = C().builtins_off || [];
+  const groups = (S.builtins || []).filter(g => !CORE.includes(g[0])), core = (S.builtins || []).filter(g => CORE.includes(g[0]));
   const grid = h("div", { class: "skill-grid" });
-  for (const [id, name, examples] of skills) {
+  for (const [id, name, examples] of groups) {
     const [ic, desc] = SKILL_INFO[id] || ["apps", ""];
-    const isOn = !off.includes(id), more = SKILL_MORE[id], open = skillsOpen.has(id);
-    const moreId = "more-" + id;
+    const isOn = !off.includes(id), extra = SKILL_MORE[id], open = skillsOpen.has(id), moreId = "more-" + id;
     grid.append(h("article", { class: "card skill" + (isOn ? "" : " off") },
       h("div", { class: "skill-top" },
         h("div", { class: "skill-icon" }, icon(ic)),
         h("div", { class: "skill-text" }, h("h3", {}, name), desc ? h("p", {}, desc) : null,
           examples.length ? h("p", { class: "try" }, "Try: ", h("q", {}, cleanExample(examples[0]))) : null),
         toggleEl(isOn, v => setBuiltin(id, v), name)),
-      more ? h("div", { class: "skill-foot" }, h("span", { class: "state-txt" }, isOn ? "On" : "Off"),
+      extra ? h("div", { class: "skill-foot" }, h("span", { class: "state-txt" }, isOn ? "On" : "Off"),
         h("button", { class: "btn small", "aria-expanded": open ? "true" : "false", "aria-controls": moreId,
           onclick: () => { open ? skillsOpen.delete(id) : skillsOpen.add(id); renderSkills(); } }, "Settings", icon("chevron"))) : null,
-      more && open ? h("div", { class: "skill-more", id: moreId }, ...more()) : null));
+      extra && open ? h("div", { class: "skill-more", id: moreId }, ...extra()) : null));
   }
-  box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "skH" },
-    h("div", { class: "page-head" }, h("h2", { class: "label", id: "skH" }, "Built in"),
-      h("p", { class: "note-line" }, "The skill store opens in Mirage 3.2: then you add only the skills you want.")), grid));
-
+  box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "builtH" },
+    h("div", { class: "page-head" }, h("h2", { class: "label", id: "builtH" }, "Built in for now"),
+      h("p", { class: "note-line" }, "These move into skills over the next updates.")), grid));
   if (core.length) {
     const card = h("div", { class: "card core-list" });
     for (const [id, name, examples] of core)
@@ -451,6 +550,129 @@ function renderSkills() {
       h("h2", { class: "label", id: "coreH" }, "Part of Mirage"), card));
   }
   box.parentElement.scrollTop = scroll;
+}
+
+/* a skill's page (App opening: Apps and nicknames), shown in a dialog: a list, each item with an optional edit box */
+let skillPage = null;
+function openSkillPage(id, name, title) {
+  skillPage = { id, name, title, page: null, filter: "", opener: document.activeElement };
+  $("#skillDialog").hidden = false;
+  renderSkillPage();
+  api().skill_page(id, name).then(p => { if (skillPage && skillPage.id === id) { skillPage.page = p; renderSkillPage(); } });
+}
+function closeSkillPage() {
+  const o = skillPage && skillPage.opener;
+  skillPage = null;
+  $("#skillDialog").hidden = true;
+  syncInert();
+  if (o && o.isConnected) o.focus();
+}
+function renderSkillPage() {
+  const st = skillPage, box = $("#skillDialog");
+  if (!st) return;
+  const p = st.page;
+  const close = h("button", { class: "icon-btn dlg-close", "aria-label": "Close", title: "Close", onclick: closeSkillPage }, icon("close"));
+  let body;
+  if (!p) body = [h("h1", { id: "skillPageTitle" }, st.title || "Loading…"), h("p", {}, "Loading…")];
+  else {
+    const ul = h("ul", { class: "list page-list" });
+    const fill = () => {
+      ul.textContent = "";
+      const q = st.filter.trim().toLowerCase();
+      const items = (st.page.items || []).filter(i => !q || (i.title + " " + (i.value || "") + " " + (i.sub || "")).toLowerCase().includes(q));  // st.page: edits replace it
+      for (const it of items.slice(0, 400)) {
+        let edit = null;
+        if (p.edit) {
+          edit = h("input", { type: "text", placeholder: p.edit, "aria-label": p.edit + " for " + it.title, autocomplete: "off" });
+          edit.value = it.value || "";
+          edit.addEventListener("change", () => api().skill_action(st.id, p.edit_action || "edit", { key: it.key, value: edit.value })
+            .then(r => { if (r && r.items) st.page = r; saved(); }));
+        }
+        ul.append(h("li", {}, h("span", { class: "t" }, it.title, it.sub ? h("span", { class: "sub-line" }, it.sub) : null), edit));
+      }
+      if (!items.length) ul.append(h("li", { class: "none" }, "Nothing matches."));
+    };
+    const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search the list", autocomplete: "off" });
+    search.value = st.filter;
+    search.addEventListener("input", () => { st.filter = search.value; fill(); });
+    const actions = (p.actions || []).map(a => {
+      const b = btn(a.label, () => {
+        b.textContent = "Working…"; b.disabled = true;
+        api().skill_action(st.id, a.id, {}).then(r => {
+          if (r && r.items) { st.page = r; renderSkillPage(); toast("Done."); }
+          else { b.textContent = a.label; b.disabled = false; if (r && r.message) toast(r.message); }
+        });
+      });
+      return b;
+    });
+    fill();
+    body = [h("h1", { id: "skillPageTitle" }, p.title || st.title), p.intro ? h("p", {}, p.intro) : null,
+            h("div", { class: "adder" }, search, ...actions), ul];
+  }
+  box.textContent = "";
+  box.append(h("div", { class: "setup-card wide" }, close, ...body));
+  box.onkeydown = e => { if (e.key === "Escape") closeSkillPage(); };
+  if (!p) setTimeout(() => close.focus(), 30);
+}
+
+/* the picker: tick the skills you want (first-run setup, and once after the update that brought skills) */
+let picked = null;  // the ticked skill ids
+function pickerBody(onDone, back) {
+  if (catalogState.ok === null) loadCatalog();
+  const cat = (S.catalog || []).filter(c => c.fits !== false);
+  const have = new Set((S.skills || []).map(s => s.id));
+  if (picked === null && cat.length) picked = new Set(cat.filter(c => !have.has(c.id)).map(c => c.id));
+  const chosen = picked || new Set();
+  if (!cat.length) {
+    const msg = catalogState.loading || catalogState.ok === null ? "Looking for skills…"
+      : "Connect to the internet to add skills. You can add them later on the Skills page.";
+    return [h("p", { class: "small" }, msg), h("div", { class: "setup-actions" }, back || h("span"), btn("Continue", () => onDone(0), "primary"))];
+  }
+  const go = btn("", null, "primary");
+  go.id = "pickGo";
+  const wanted = () => [...chosen].filter(id => !have.has(id));
+  const label = () => { const n = wanted().length; go.textContent = n ? (n === 1 ? "Add 1 skill" : "Add " + n + " skills") : "Continue"; };
+  go.addEventListener("click", async () => {
+    const want = wanted();
+    go.disabled = true;
+    go.textContent = "Adding…";
+    for (const id of want) await addSkill(id);
+    picked = null;
+    onDone(want.length);
+  });
+  const list = h("div", { class: "pick-list", role: "group", "aria-label": "Skills" }, cat.map(c => {
+    const box = h("input", { type: "checkbox", id: "pick-" + c.id });
+    box.checked = have.has(c.id) || chosen.has(c.id);
+    box.disabled = have.has(c.id);
+    box.addEventListener("change", () => { box.checked ? chosen.add(c.id) : chosen.delete(c.id); label(); });
+    return h("label", { class: "pick", for: "pick-" + c.id }, box,
+      h("span", { class: "skill-icon" }, icon(c.icon || "apps")),
+      h("span", { class: "pick-text" }, h("b", {}, c.name + (have.has(c.id) ? " · added" : "")), h("small", {}, c.summary || "")));
+  }));
+  label();
+  return [list, h("div", { class: "setup-actions" }, back || btn("Not now", () => onDone(0)), go)];
+}
+function openPicker() {
+  picked = null;
+  $("#picker").hidden = false;
+  renderPicker();
+}
+function closePicker(added) {
+  $("#picker").hidden = true;
+  syncInert();
+  api().skills_picked();
+  S.cfg.skills_picked = true;
+  if (added) show("skills");
+}
+function renderPicker() {
+  const box = $("#picker");
+  box.textContent = "";
+  box.append(h("div", { class: "setup-card" },
+    h("h1", { id: "pickerTitle" }, "Pick your skills"),
+    h("p", {}, "Skills teach Mirage to work with your apps. Add the ones you want now; you can change this any time on the Skills page."),
+    ...pickerBody(closePicker)));
+  box.onkeydown = e => { if (e.key === "Escape") closePicker(0); };
+  setTimeout(() => { const f = box.querySelector("input:not([disabled]), .btn.primary"); if (f) f.focus(); }, 30);
 }
 
 /* ------------------------------------------------------------------ shortcuts */
@@ -676,7 +898,7 @@ const GROUPS = [
       ];
     } },
     { name: "Mirage", rows: () => [
-      row("First-time setup", "Name, microphone, voice and brain, step by step.", btn("Run it again", openSetup)),
+      row("First-time setup", "Name, microphone, voice, brain and skills, step by step.", btn("Run it again", openSetup)),
       C().github_token && text("github_token", "GitHub key", "Only needed if the Mirage repository is private.", "github_pat_…", true),
       row("About", "Mirage " + S.version + ". Built on: Kokoro voice (Apache-2.0), NVIDIA Parakeet hearing (CC-BY-4.0), Silero VAD (MIT), sherpa-onnx (Apache-2.0), llama.cpp (MIT), Qwen 3.5 (Apache-2.0), Gemma 4 (Gemma Terms of Use), Vosk (Apache-2.0), Figtree and Sora fonts (OFL) and Python (PSF).",
         btn("Licenses", () => api().open_url("https://github.com/cinwukong/Mirage#credits"))),
@@ -1033,7 +1255,12 @@ function openNews(notes, afterUpdate) {
   const box = $("#news");
   box.textContent = "";
   const opener = document.activeElement;
-  const close = () => { box.hidden = true; syncInert(); if (afterUpdate) api().whats_new_seen(); if (opener && opener.focus) opener.focus(); };
+  const close = () => {
+    box.hidden = true; syncInert();
+    if (afterUpdate) api().whats_new_seen();
+    if (afterUpdate && !C().skills_picked) return openPicker();  // the update that brought skills: pick them now
+    if (opener && opener.focus) opener.focus();
+  };
   const sections = (notes || []).map(([v, items]) => h("section", {},
     h("h2", {}, "Mirage " + v), h("ul", {}, items.map(t => h("li", {}, t)))));
   box.append(h("div", { class: "setup-card news" },
@@ -1047,11 +1274,11 @@ function openNews(notes, afterUpdate) {
 
 /* ------------------------------------------------------------------ first-run setup */
 let setupStep = -1;
-const SETUP_STEPS = ["hello", "mic", "voice", "brain", "done"];
+const SETUP_STEPS = ["hello", "mic", "voice", "brain", "skills", "done"];
 function openSetup() { setupStep = 0; $("#setup").hidden = false; renderSetup(); }
 function closeSetup() {
   setupStep = -1; $("#setup").hidden = true;
-  setCfg({ setup_done: true }).then(() => { show("home"); });
+  setCfg({ setup_done: true, skills_picked: true }).then(() => { show("home"); });
 }
 function setupGo(d) { setupStep = Math.max(0, Math.min(SETUP_STEPS.length - 1, setupStep + d)); renderSetup(); }
 function renderSetup() {
@@ -1090,6 +1317,10 @@ function renderSetup() {
       h("div", { class: "setup-row" }, ctl),
       h("p", { class: "small" }, m.state === "installing" ? "It keeps downloading if you go on." : "Kokoro voice and NVIDIA Parakeet hearing."),
       h("div", { class: "setup-actions" }, back, btn(m.installed || m.state === "installing" ? "Next" : "Skip for now", () => setupGo(1), m.installed || m.state === "installing" ? "primary" : ""))];
+  } else if (step === "skills") {
+    body = [h("h1", { id: "setupTitle" }, "Pick your skills"),
+      h("p", {}, "Skills teach me to work with your apps, like opening them by name. Add the ones you want; you can change this any time on the Skills page."),
+      ...pickerBody(() => setupGo(1), back)];
   } else if (step === "brain") {
     const L = S.local || {};
     const own = L.installed ? h("span", { class: "state ok" }, "Installed")

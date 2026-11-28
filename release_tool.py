@@ -8,6 +8,10 @@ Making the update files for a Mirage release (see updater.py). Needs only Python
 
   python release_tool.py verify OUT_FOLDER
       Checks the zip against mirage-update.json, the way an installed Mirage will.
+
+  python release_tool.py skills
+      Rewrites skills/index.json (the catalog) from the skills/ folder: each skill's skill.json plus every file's
+      size and SHA-256. Run it after changing a skill, then push: installed copies of Mirage see it straight away.
 """
 
 import hashlib
@@ -64,11 +68,38 @@ def verify(out_folder):
     print(f"OK: Mirage {m['version']}, zip matches its manifest.")
 
 
+def build_skills_index(folder) -> dict:
+    """The catalog for every skill in folder: its skill.json, plus each of its files' path, size and SHA-256."""
+    folder = Path(folder)
+    skills = []
+    for d in sorted(p for p in folder.iterdir() if p.is_dir() and (p / "skill.json").is_file()):
+        entry = json.loads((d / "skill.json").read_text(encoding="utf-8"))
+        if entry.get("id") != d.name:
+            sys.exit(f"{d}/skill.json says its id is {entry.get('id')!r}, but its folder is {d.name!r}.")
+        files = []
+        for p in sorted(d.iterdir()):
+            if p.is_file() and p.suffix.lower() not in SKIP_SUFFIXES and p.name != "installed.json":
+                data = p.read_bytes()
+                files.append({"path": p.name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+        entry["files"] = files
+        skills.append(entry)
+    return {"v": 1, "skills": skills}
+
+
+def write_skills_index():
+    folder = Path(__file__).resolve().parent / "skills"
+    index = build_skills_index(folder)
+    (folder / "index.json").write_bytes((json.dumps(index, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    print("Wrote skills/index.json: " + ", ".join(f"{s['id']} {s.get('version', '?')}" for s in index["skills"]))
+
+
 def main(argv):
     if len(argv) >= 3 and argv[0] == "pack":
         return pack(argv[1], argv[2])
     if len(argv) >= 2 and argv[0] == "verify":
         return verify(argv[1])
+    if argv[:1] == ["skills"]:
+        return write_skills_index()
     print(__doc__)
     return 1
 
