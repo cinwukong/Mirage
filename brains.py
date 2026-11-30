@@ -59,8 +59,10 @@ assert OPEN_APP_RULE in PC_GUIDE
 
 
 def pc_allowed(engine) -> bool:
+    """The brain may look at the screen and use the mouse and keyboard: only with the Screen control skill on."""
     import pc
-    return pc.WINDOWS and bool(engine.cfg.get("pc_control", True))
+    skillset = getattr(engine, "skillset", None)
+    return pc.WINDOWS and skillset is not None and skillset.active("screen")
 
 
 def persona(engine) -> str:
@@ -200,7 +202,7 @@ class Skills:
         if name in PC_NAMES:  # the mouse and keyboard, including typing: only with the setting on, and always via Hands
             import pc
             if not pc_allowed(e):
-                return "Using the mouse and keyboard is turned off in Mirage's settings."
+                return "The Screen control skill isn't added or is switched off, so I can't use the mouse and keyboard."
             h = e.hands
             try:
                 if name == "list_controls":
@@ -274,7 +276,8 @@ OPTIONAL = {"set_timer": {"label"}, "play_media": {"service"}, "get_weather": {"
 def tool_specs(engine, contextual=True):
     """Mirage's own tools, plus the skills' tools: only those whose app the user named or has in front
     (contextual: keeps the small local brain accurate), or every skill's (Claude Code keeps one session)."""
-    own = TOOL_SPECS + (PC_TOOL_SPECS if pc_allowed(engine) else [])
+    pc_on = pc_allowed(engine)
+    own = [t for t in TOOL_SPECS if pc_on or t[0] != "take_screenshot"] + (PC_TOOL_SPECS if pc_on else [])
     names = {n for n, _, _ in own}
     skillset = getattr(engine, "skillset", None)
     extra = skillset.tools(getattr(engine, "_brain_text", "") if contextual else None) if skillset else []
@@ -289,6 +292,7 @@ def json_schema(name, schema):
 
 def look_tool(engine, max_side=1280):
     """(text, JPEG base64) for look_at_screen: with Mirage's hands, the controls are numbered on the picture."""
+    engine.glow_briefly()
     if pc_allowed(engine):
         try:
             return engine.hands.look(max_side)
@@ -407,7 +411,8 @@ class ClaudeCodeBrain:
                         "'Let Claude run commands and edit files' in Mirage's settings.")
 
         specs = tool_specs(self.e, contextual=False)
-        allowed = self.SAFE_TOOLS + [f"mcp__mirage__{n}" for n, _, _ in specs] + ["mcp__mirage__look_at_screen"]
+        allowed = self.SAFE_TOOLS + [f"mcp__mirage__{n}" for n, _, _ in specs] + (
+            ["mcp__mirage__look_at_screen"] if pc_allowed(self.e) else [])  # seeing the screen: Screen control
         if power:
             allowed += self.POWER_TOOLS + self.FILE_TOOLS
         return ClaudeAgentOptions(
@@ -442,7 +447,8 @@ class ClaudeCodeBrain:
                                     {"type": "text", "text": text}]}
             except Exception as e:
                 return {"content": [{"type": "text", "text": f"Couldn't capture the screen: {e}"}], "is_error": True}
-        tools.append(tool("look_at_screen", "Take a screenshot to see what's on the user's screen.", {})(look))
+        if pc_allowed(self.e):
+            tools.append(tool("look_at_screen", "Take a screenshot to see what's on the user's screen.", {})(look))
         return create_sdk_mcp_server(name="mirage", version="2.0.0", tools=tools)
 
     async def _client_for_now(self):
@@ -543,8 +549,9 @@ class ApiBrain:
     def _tools(self):
         out = [{"name": name, "description": desc, "input_schema": json_schema(name, schema)}
                for name, desc, schema in tool_specs(self.e)]
-        out.append({"name": "look_at_screen", "description": "See the user's screen.",
-                    "input_schema": {"type": "object", "properties": {}}})
+        if pc_allowed(self.e):
+            out.append({"name": "look_at_screen", "description": "See the user's screen.",
+                        "input_schema": {"type": "object", "properties": {}}})
         return out
 
     def ask(self, text: str, screen: bool = False) -> str:
@@ -646,8 +653,9 @@ class LocalBrain:
     def _tools(self):
         out = [{"type": "function", "function": {"name": name, "description": desc, "parameters": json_schema(name, schema)}}
                for name, desc, schema in tool_specs(self.e)]
-        out.append({"type": "function", "function": {"name": "look_at_screen", "description":
-                    "See what's on the user's screen right now.", "parameters": {"type": "object", "properties": {}}}})
+        if pc_allowed(self.e):
+            out.append({"type": "function", "function": {"name": "look_at_screen", "description":
+                        "See what's on the user's screen right now.", "parameters": {"type": "object", "properties": {}}}})
         return out
 
     def _ensure_running(self):

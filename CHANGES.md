@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.4.0
+- New skill: Screen control. It switches, snaps and moves windows, types for you, takes screenshots (saved in Pictures, Mirage), locks the PC, closes windows and tabs, and looks at your screen. A faint purple line glows at the screen's edges while I look or act.
+- These are no longer built in, so add Screen control on the Skills page to keep them. It also replaces the "Use my mouse and keyboard" setting: with Screen control on, my brain can use your mouse and keyboard; without it, it can't.
+- Typing now needs "type …"; "write …" goes to my brain, so "write a poem" gets a poem instead of being typed.
+
 ## 3.3.0
 - New skill: Spotify. It plays your saved playlists and anything you ask for (“play lofi beats”), and pauses, skips, shuffles, repeats and likes by voice. It uses the Spotify app itself, no Spotify login.
 - Spotify is no longer built in, so add the Spotify skill on the Skills page to keep it. Your saved playlists move into it by themselves (Skills, Spotify, Saved playlists).

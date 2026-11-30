@@ -385,11 +385,6 @@ const SKILL_INFO = {
   media: ["speaker", "Volume, next, previous, pause and mute."],
   search: ["search", "Search the web or YouTube."],
   open: ["apps", "Open apps, websites and games by name."],
-  typing: ["keyboard", "Type text where your cursor is."],
-  screen: ["screen", "Tells you what's on your screen."],
-  screenshot: ["camera", "Takes a screenshot."],
-  windows: ["windows", "Switch, snap, move and close windows."],
-  pc: ["lock", "Lock the PC and close windows or tabs."],
   weather: ["cloud", "Weather for your city, today and tomorrow."],
 };
 const SKILL_MORE = {
@@ -985,8 +980,8 @@ const GROUPS = [
       row("How Mirage comes across", "In your words. For example: calm and dry, like a butler who's seen it all.", areaEl("personality", "Calm, witty, a little playful…", "Personality")),
     ] },
     { name: "Allowed to", when: () => C().brain !== "off", rows: () => [
-      row("Use my mouse and keyboard", "So it can do things like “open Discord and go to my messages”. Press Esc or move the mouse to stop it. It never types passwords, and asks before sending, deleting or buying anything.",
-        toggleEl(C().pc_control !== false, v => setCfg({ pc_control: v }), "Use my mouse and keyboard")),
+      row("Use my mouse and keyboard", "With the Screen control skill on, the brain can see your screen and do things like “open Discord and go to my messages”. Press Esc or move the mouse to stop it. It never types passwords, and asks before sending, deleting or buying anything.",
+        btn("Skills page", () => show("skills"))),
     ] },
   ] },
   { id: "privacy", name: "Privacy and data", blurb: "Memory, history, diagnostics", sections: [

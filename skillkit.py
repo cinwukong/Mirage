@@ -21,7 +21,8 @@ these), always_tools (offer its tools to the brain every time), phrases (what it
 suggest_for (patterns of commands it would do, for suggestions), imports ({its setting: a Mirage setting in
 IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
 
-The helpers a skill gets (Helpers): say, ask, start, open_link, media, press_in, choose, log, settings, data_dir.
+The helpers a skill gets (Helpers): say, ask, start, open_link, media, press_in, pc (only with "pc": true in
+skill.json), choose, log, settings, data_dir.
 """
 
 import importlib.util
@@ -43,6 +44,9 @@ KEY_COMBO = re.compile(r"[a-z0-9]{1,12}(?:\+[a-z0-9]{1,12}){0,3}")  # like ctrl+
 OS_KEYS = {"win", "windows", "lwin", "rwin", "super", "cmd", "meta"}  # they reach Windows itself, not the app
 # Mirage settings a skill may take over once (skill.json "imports"): only ones meant for it, never keys or secrets
 IMPORTABLE = {"spotify_playlists"}
+# what Helpers.pc does (Screen control): Mirage's own window and screen code, with its safety checks
+PC_ACTIONS = {"find", "window", "side_by_side", "list", "desktop", "type", "screenshot", "lock", "close", "look"}
+WINDOW_HOWS = {"switch", "minimize", "maximize", "restore", "close", "left", "right", "other screen"}
 FILE_KINDS = (".lnk", ".url", ".exe", ".appref-ms")
 QUESTION_TIME = 60  # seconds an unanswered question from a skill stays open
 
@@ -85,10 +89,21 @@ class Settings:
 
 class Helpers:
     """The fixed set of things a skill may do (GLOSSARY: helpers)."""
-    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=()):
+    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=(), pc=False):
         self._s, self.id, self.data_dir = skills, sid, Path(data_dir)
         self._apps = {str(a).lower() for a in apps}  # the programs its skill.json says are its own
+        self._pc = bool(pc)                           # its skill.json says "pc": true (Screen control)
         self.settings = Settings(self.data_dir / "settings.json")
+
+    def pc(self, action, **args):
+        """The screen and windows, through Mirage's own safety-checked code (pc.py): only for a skill whose skill.json
+        says "pc": true. Actions: find(name) -> is it open, window(how, name), side_by_side(a, b), list, desktop,
+        type(text), screenshot, lock, close(tab), look(question) -> what the brain sees."""
+        if not self._pc or action not in PC_ACTIONS:
+            raise ValueError(f"Mirage won't let this skill do {action!r}.")
+        if action == "window" and args.get("how") not in WINDOW_HOWS:
+            raise ValueError(f"{args.get('how')!r} isn't something Mirage does to a window.")
+        return self._s.env.pc(action, dict(args))
 
     def say(self, text):
         """Say something now (for a reply, return the text from claim's function instead)."""
@@ -180,7 +195,7 @@ class SkillSet:
                 spec = importlib.util.spec_from_file_location(f"mirage_skill_{sid}", folder / "skill.py")
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-                helpers = Helpers(self, sid, self.store.data_dir(sid), manifest.get("apps", []))
+                helpers = Helpers(self, sid, self.store.data_dir(sid), manifest.get("apps", []), manifest.get("pc") is True)
                 # settings a skill takes over from Mirage's own (Spotify: your saved playlists), copied once
                 for key, core_key in (manifest.get("imports") or {}).items():
                     if core_key in IMPORTABLE and helpers.settings.get(key) is None and hasattr(self.env, "config"):
@@ -206,6 +221,10 @@ class SkillSet:
                     sk.stop()
             except Exception as e:
                 self.env.log(f"Skill {sid} didn't stop cleanly: {e}")
+
+    def active(self, sid) -> bool:
+        """That skill is added, switched on and running."""
+        return sid in self._now.skills and sid not in set(self.off() or ())
 
     def problems(self) -> dict:
         return dict(self._now.problems)

@@ -31,6 +31,7 @@ LINE = "#2e2640"         # its edge
 RING_IDLE = "#3a2f52"    # the orb's ring while nothing is happening
 CORE = ("#3e2b78", "#8a6be3", "#d4c4ff")        # the orb: dark edge, purple, the light on its top left
 CORE_OFF = ("#2a2633", "#4f485d", "#a49cb1")    # ... grey while the microphone is off
+GLOW = "#8a6be3"         # the edge glow while Mirage looks at or uses the screen
 ACTIVE = ("awaiting", "thinking", "speaking", "acting")
 BUSY = ("thinking", "acting")
 SIZES = {"small": 150, "medium": 210, "large": 290}
@@ -41,6 +42,25 @@ def _mix(c1, c2, f):
     a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(x + (y - x) * f):02x}" for x, y in zip(a, b))
+
+
+def click_through(win) -> bool:
+    """Windows only: clicks go to whatever is under this window, and it never takes focus."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x00080000, 0x00000020
+        WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x00000080, 0x08000000
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT
+                              | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        return True
+    except Exception:
+        return False
 
 
 class Hologram:
@@ -99,21 +119,39 @@ class Hologram:
 
     def _make_click_through(self):
         """Windows only: let clicks go to whatever is under the hologram, and never take focus."""
-        if self._click_through_done or not sys.platform.startswith("win"):
-            return
-        try:
-            import ctypes
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
-            GWL_EXSTYLE = -20
-            WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x00080000, 0x00000020
-            WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x00000080, 0x08000000
-            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT
-                                  | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-            self._click_through_done = True
-        except Exception:
-            pass
+        if not self._click_through_done:
+            self._click_through_done = click_through(self.win)
+
+    def set_glow(self, on):
+        """A faint purple line along the screen's edges while Mirage looks at or uses your screen (Screen control).
+        Clicks go straight through it."""
+        glow = getattr(self, "_glow", [])
+        if on and getattr(self, "blocked", False):
+            return  # a game or video fills the screen: nothing pops up over it
+        if on and not glow:
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            t = max(4, int(5 * self.scaling))
+            for w, h, x, y in ((sw, t, 0, 0), (sw, t, 0, sh - t), (t, sh, 0, 0), (t, sh, sw - t, 0)):
+                win = tk.Toplevel(self.root)
+                win.overrideredirect(True)
+                win.configure(bg=GLOW)
+                try:
+                    win.attributes("-topmost", True)
+                    win.attributes("-alpha", 0.55)
+                except tk.TclError:
+                    pass
+                win.geometry(f"{w}x{h}+{x}+{y}")
+                win.update_idletasks()
+                click_through(win)
+                glow.append(win)
+        elif not on:
+            for win in glow:
+                try:
+                    win.destroy()
+                except tk.TclError:
+                    pass
+            glow = []
+        self._glow = glow
 
     def _place(self):
         cfg = self.get_cfg()

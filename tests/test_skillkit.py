@@ -69,6 +69,12 @@ class Env:
         self.pressed.append((app, keys))
         return True
 
+    pc_calls = []
+
+    def pc(self, action, args):
+        self.pc_calls.append((action, args))
+        return "did " + action
+
 
 class SkillSetTest(unittest.TestCase):
     def setUp(self):
@@ -146,6 +152,21 @@ class SkillSetTest(unittest.TestCase):
                     lambda: h.press_in("spotify.exe", "ctrl+windows+d")):
             with self.assertRaises(ValueError):
                 bad()
+
+    def test_the_screen_and_windows_only_for_a_skill_allowed_them(self):
+        add_skill(self.dir, "screen", CLAIMER.format(verb="snap", score=2, sid="screen"), pc=True)
+        add_skill(self.dir, "other", CLAIMER.format(verb="x", score=2, sid="other"))
+        s = self.skills()
+        self.env.pc_calls = []
+        self.assertEqual(s._now.helpers["screen"].pc("window", how="left", name="chrome"), "did window")
+        self.assertEqual(self.env.pc_calls, [("window", {"how": "left", "name": "chrome"})])
+        for bad in (lambda: s._now.helpers["other"].pc("lock"),                          # not its job
+                    lambda: s._now.helpers["screen"].pc("format_disk"),                  # not a thing
+                    lambda: s._now.helpers["screen"].pc("window", how="explode", name="x")):
+            with self.assertRaises(ValueError):
+                bad()
+        self.assertTrue(s.active("screen"))
+        self.assertFalse(self.skills(off=["screen"]).active("screen"))
 
     def test_media_keys_and_keys_in_an_app_and_nothing_else(self):
         add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), apps=["spotify.exe"])

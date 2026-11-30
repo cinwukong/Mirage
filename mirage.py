@@ -109,7 +109,6 @@ DEFAULT_CONFIG = {
     "follow_up": True,             # keep listening after a reply, so you can carry on without the wake word
     "follow_up_seconds": 8,
     "barge_in": True,              # talk over Mirage to cut it off (works best with a headset)
-    "pc_control": True,            # the brain may use the mouse and keyboard (Esc stops it)
     "auto_learn": True,            # Mirage's own brain notices lasting facts about you in conversations
     "chat_history": True,          # keep a searchable history of conversations on this PC
     "nudges": True,                # Mirage may speak up on its own (dates, due tasks, to-dos)
@@ -728,7 +727,7 @@ class Actions:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"screenshot_{datetime.now():%Y-%m-%d_%H-%M-%S}.png"
         pg.screenshot(str(path))
-        return "Screenshot saved in your Pictures folder."
+        return "Screenshot saved in Pictures, Mirage."
 
     def close_window(self) -> str:
         pg = self._keys()
@@ -878,6 +877,46 @@ class SkillEnv:
         finally:  # whatever happened, put back the window you were using
             if before is not None and before.hwnd != wins[0].hwnd:
                 pc.focus(before)
+
+    def pc(self, action, args):
+        """The Screen control skill's requests (skillkit.Helpers.pc has already checked them), done by Mirage's own
+        safety-checked window and screen code."""
+        e, pc, a = self.e, self.e.pc, self.e.actions
+        name = str(args.get("name", ""))
+        if action == "find":
+            return pc.WINDOWS and pc.find(name) is not None
+        if action == "window":
+            return pc.window_action(args["how"], name) if pc.WINDOWS else "I can only do that on Windows."
+        if action == "side_by_side":
+            return pc.side_by_side(str(args.get("a", "")), str(args.get("b", "")))
+        if action == "list":
+            return pc.list_text()
+        if action == "desktop":
+            return pc.window_action("desktop")
+        if action == "type":
+            return a.type_text(str(args.get("text", "")))
+        if action == "screenshot":
+            e.glow_briefly(1.0)
+            return a.screenshot()
+        if action == "lock":
+            return a.lock()
+        if action == "close":
+            if args.get("tab") and pc.WINDOWS:
+                w = pc.current()
+                if w:
+                    pc.focus(w)
+                pc.keys("ctrl+w")
+                return "Done."
+            return pc.window_action("close", "") if pc.WINDOWS else a.close_window()
+        if action == "look":
+            if not e.brain.available():
+                return "I need my brain to look at your screen. Set it up under Settings, Brain."
+            e.emit("glow", True)  # for as long as the brain looks
+            try:
+                return e.brain.ask(str(args.get("question", "")), screen=True)
+            finally:
+                e.emit("glow", bool(e.hands.active))
+        return ""
 
     def foreground(self):
         try:
@@ -1260,10 +1299,23 @@ class Engine:
 
     def _hands_on(self):
         self.set_status("acting", "Using your PC. Press Esc to stop.")
+        self.emit("glow", True)
 
     def _hands_off(self):
+        self.emit("glow", False)
         if self.status == "acting":
             self.set_status("thinking")
+
+    def glow_briefly(self, seconds=2.5):
+        """The purple edge glow while Mirage looks at the screen (Screen control). Overlapping looks keep it on until
+        the last one is over."""
+        self._glow_until = max(getattr(self, "_glow_until", 0.0), time.time() + seconds)
+        self.emit("glow", True)
+
+        def maybe_off():
+            if time.time() >= self._glow_until - 0.05:
+                self.emit("glow", bool(self.hands.active))
+        threading.Timer(seconds, maybe_off).start()
 
     def set_muted(self, muted: bool):
         self.mic_muted = bool(muted)
@@ -1650,48 +1702,6 @@ class Engine:
             elif time.time() < self.awaiting_until:
                 self._take(text, follow=True)
 
-    def window_command(self, text: str) -> str:
-        """Switching, snapping, moving, minimising and closing windows. "" when it isn't one (or the window isn't
-        open), so the command carries on to opening things or the brain."""
-        pc = self.pc
-        that = r"(?:it|this|that|this window|that window|the window|this one)"
-        m = re.fullmatch(r"(?:put |place |show )?(?:me )?(.+?) and (.+?) (?:side by side|next to each other)", text)
-        if m:
-            return pc.side_by_side(m.group(1), m.group(2))
-        if re.fullmatch(r"what(?:'s| is| apps are| windows are| programs are) (?:open|running)(?: right now| now)?|"
-                        r"what do i have open|(?:list|show me) (?:my |the |all )?(?:open )?windows", text):
-            return pc.list_text()
-        if re.fullmatch(r"(?:minimi[sz]e|hide) (?:all|everything|all windows|all the windows|all my windows)|"
-                        r"show (?:me )?(?:the |my )?desktop|go to (?:the )?desktop", text):
-            return pc.window_action("desktop")
-        m = re.fullmatch(r"(?:snap|move|put|send|drag|throw) (?:(.+?) )?(?:to |on |over to )?(?:the )?(left|right)"
-                         r"(?: side| half)?(?: of (?:the |my )?screen)?", text)
-        if m:
-            name = "" if (m.group(1) or "") in ("to", "on", "over", "it over") else m.group(1) or ""
-            return pc.window_action(m.group(2), name) if pc.find(name) else ""
-        m = re.fullmatch(r"(?:move|put|send|throw|drag) (.+?) to (?:the |my )?(?:other|second|next|main|left|right|"
-                         r"first|primary)? ?(?:screen|monitor|display)", text)
-        if m and pc.find(m.group(1)):
-            return pc.window_action("other screen", m.group(1))
-        m = re.fullmatch(r"(?:minimi[sz]e|hide) (.+)", text)
-        if m and pc.find(m.group(1)):
-            return pc.window_action("minimize", m.group(1))
-        m = re.fullmatch(r"(?:maximi[sz]e|make (.+?) (?:full ?screen|bigger|big)) ?(.*)", text)
-        if m and pc.find(m.group(1) or m.group(2) or ""):
-            return pc.window_action("maximize", m.group(1) or m.group(2) or "")
-        m = re.fullmatch(rf"(?:switch|swap|change|go back|jump|go|flip) (?:over |back )?to (.+)|(?:bring up|focus|focus on|"
-                         rf"restore|unminimi[sz]e) (.+)", text)
-        if m:
-            name = m.group(1) or m.group(2)
-            if not re.fullmatch(that, name) and pc.find(name):
-                return pc.window_action("switch", name)
-        m = re.fullmatch(r"close (.+)", text)
-        if m and not re.fullmatch(rf"{that}|(?:this |the |that )?(?:app|program|tab)", m.group(1)):
-            w = pc.find(m.group(1))
-            if w and not pc.THIS.match(pc._norm(m.group(1))):
-                return pc.window_action("close", m.group(1))
-        return ""
-
     def play(self, query, service=None):
         """Play something on YouTube (the brain's play_media). Spotify is the Spotify skill's."""
         return self.actions.youtube(query)
@@ -1961,12 +1971,6 @@ class Engine:
             if m:
                 return say(a.google(m.group(1)))
 
-        # ---- windows: switch, snap, minimise, close ----
-        if on("windows") and self.pc.WINDOWS:
-            reply = self.window_command(text)
-            if reply:
-                return say(reply)
-
         # ---- opening websites, and games in Roblox Studio (apps: the App opening skill, above) ----
         if on("open"):
             m = OPEN_WORDS.match(text)
@@ -1981,19 +1985,6 @@ class Engine:
                     return say(f"I need the {tip} skill for that. Add it on the Skills page, then ask me again.")
                 if not self.brain.available():
                     return say(f"I couldn't find {target} on this PC.")
-
-        # ---- typing ----
-        if on("typing"):
-            m = re.match(r"^(?:type|write) (.+)$", text)
-            if m:
-                return say(a.type_text(m.group(1)))
-
-        # ---- looking at the screen ----
-        if on("screen") and re.search(r"\b(?:what'?s|what is) on (?:my|the) screen\b|\blook at (?:my|the|this) screen\b|"
-                                      r"\bwhat am i looking at\b|\b(?:read|check|see) (?:my|the) screen\b", text):
-            if not self.brain.available():
-                return say("I need my AI brain to look at your screen. Set it up under Settings, Brain.")
-            return say(self.brain.ask(text, screen=True))
 
         # ---- weather ----
         if on("weather") and re.search(r"^(?:what'?s|what is|how'?s|how is|tell me) (?:the )?(?:weather|temperature)\b|"
@@ -2014,19 +2005,6 @@ class Engine:
             if re.fullmatch(r"(?:what day is it|what'?s the date|what is the date|what'?s today|what day is today|"
                             r"what'?s today'?s date|date)(?: today)?", text):
                 return say(a.tell_date())
-
-        # ---- screenshot, lock, close ----
-        if on("screenshot") and re.search(r"\b(?:take|grab|save|make) (?:a )?screen ?shot\b|^screen ?shot$", text):
-            return say(a.screenshot())
-        if on("pc"):
-            if re.search(r"\block (?:the |my )?(?:computer|pc|screen)\b", text):
-                return say(a.lock())
-            if re.fullmatch(r"close (?:this |the |that )?(?:window|app|program|tab)?|close it", text):
-                if "tab" in text and self.pc.WINDOWS:
-                    self.pc.focus(self.pc.current()) if self.pc.current() else None
-                    self.pc.keys("ctrl+w")
-                    return say("Done.")
-                return say(self.pc.window_action("close", "") if self.pc.WINDOWS else a.close_window())
 
         if on("greetings") and re.fullmatch(r"(hello|hi|hey)( there)?", text):
             return say("Hello. What can I do for you?")
@@ -2061,14 +2039,8 @@ BUILTIN_GROUPS = [
     ("media", "Media keys", ["volume up", "next song", "pause", "mute"]),
     ("search", "Search", ["search for cheap headphones", "search youtube for roblox tutorials"]),
     ("open", "Open websites", ["open youtube", "open github", "open my game obby in studio"]),
-    ("typing", "Typing", ["type hello everyone"]),
-    ("screen", "Look at the screen", ["what's on my screen"]),
     ("weather", "Weather", ["what's the weather", "will it rain tomorrow"]),
     ("time", "Time and date", ["what time is it", "what's the date"]),
-    ("screenshot", "Screenshots", ["take a screenshot"]),
-    ("windows", "Windows", ["switch to discord", "snap this left", "put chrome and discord side by side",
-                            "move this to my other screen", "minimize everything", "what's open", "close spotify"]),
-    ("pc", "Lock and close", ["lock the computer", "close this window", "close this tab"]),
     ("quiet", "Quiet mode", ["do not disturb for 2 hours", "quiet mode until 6 pm", "you can talk again"]),
     ("greetings", "Greetings", ["hello"]),
     ("facts", "Quick facts (when there's no brain)", ["who is Ada Lovelace"]),
