@@ -188,6 +188,112 @@ class SpotifyTest(unittest.TestCase):
         self.assertIn("isn't one", self.skill.run_tool("spotify_control", {"action": "explode"}))
 
 
+class FakeApi:
+    """Spotify's Web API, connected, recorded. fail=True: it errors, so the skill must fall back."""
+    def __init__(self):
+        self.did, self.fail, self.shuffled = [], False, False
+
+    def connected(self):
+        return True
+
+    def _do(self, *what):
+        if self.fail:
+            raise spotify_skill.ApiError("offline")
+        self.did.append(what)
+
+    def play(self, uri): self._do("play", uri)
+    def resume(self): self._do("resume")
+    def pause(self): self._do("pause")
+    def skip(self, forward=True): self._do("next" if forward else "previous")
+    def volume(self, change): self._do("volume", change)
+
+    def shuffle(self):
+        self._do("shuffle")
+        self.shuffled = not self.shuffled
+        return self.shuffled
+
+    def repeat(self):
+        self._do("repeat")
+        return True
+
+    def like(self):
+        self._do("like")
+        return "already"
+
+    def now_playing(self):
+        self._do("now")
+        return "Daft Punk - One More Time"
+
+    def search(self, what):
+        self._do("search", what)
+        return None if what == "nothing at all" else ("spotify:track:abc", "One More Time by Daft Punk")
+
+
+class Connected(unittest.TestCase):
+    """With the Web API everything happens in the background: no window, no clicks."""
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.m = Helpers(self.dir)
+        self.m.settings.set("playlists", {"chill": CHILL})
+        self.sp, self.api = FakeSpotify(song="Artist - Song"), FakeApi()
+        self.skill = spotify_skill.Skill(self.m, player=self.sp, api=self.api)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def say(self, text):
+        return self.skill.claim(text)[1]()
+
+    def test_everything_goes_through_the_api_and_nothing_is_clicked(self):
+        self.assertEqual(self.say("play my chill playlist"), "Playing chill.")
+        self.assertEqual(self.say("play one more time"), "Playing One More Time by Daft Punk.")
+        self.assertEqual(self.say("pause"), "Paused.")
+        self.assertEqual(self.say("shuffle spotify"), "Shuffle on.")
+        self.assertEqual(self.say("like this song"), "It's already in your Liked Songs.")
+        self.assertEqual(self.say("what's playing"), "This is Daft Punk - One More Time.")
+        self.assertEqual(self.say("turn spotify up"), "")
+        self.assertIn(("play", "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6"), self.api.did)
+        self.assertIn(("volume", 15), self.api.did)
+        self.assertFalse([d for d in self.sp.did if d[0] in ("button", "keys", "media", "open")])  # no window used
+
+    def test_nothing_found_says_so(self):
+        self.assertEqual(self.say("play nothing at all on spotify"), "I couldn't find nothing at all on Spotify.")
+
+    def test_when_the_api_fails_the_old_way_takes_over(self):
+        self.api.fail = True
+        self.assertEqual(self.say("play my chill playlist"), "Playing chill.")
+        self.assertEqual(self.sp.did[:2], [("open", "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6"), ("button",)])
+        self.sp.song = "Artist - Song"
+        self.assertEqual(self.say("shuffle"), "Shuffle switched.")
+
+    def test_the_page_offers_connecting(self):
+        api = spotify_skill.WebApi(self.m, self.sp)
+        skill = spotify_skill.Skill(self.m, player=self.sp, api=api)
+        self.assertEqual(skill.page("playlists")["actions"][0]["id"], "connect")
+        self.assertIn("Client ID", skill.action("connect", {}))  # none pasted yet: it says what to do first
+
+
+class WebApiParsing(unittest.TestCase):
+    def test_search_picks_a_song_or_the_playlist_you_asked_for(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            api = spotify_skill.WebApi(Helpers(d), FakeSpotify())
+            asked = []
+
+            def call(method, path, body=None):
+                asked.append(path)
+                kind = "playlists" if "type=playlist" in path else "tracks"
+                return {kind: {"items": [{"uri": "spotify:x:1", "name": "Lofi Beats",
+                                          "artists": [{"name": "Chill Cow"}]}]}}
+            api.call = call
+            self.assertEqual(api.search("lofi beats"), ("spotify:x:1", "Lofi Beats by Chill Cow"))
+            self.assertEqual(api.search("lofi playlist"), ("spotify:x:1", "Lofi Beats"))
+            self.assertIn("type=playlist", asked[-1])
+            self.assertIn("q=lofi", asked[-1])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class LinksAndButton(unittest.TestCase):
     def test_spotify_links_become_app_links(self):
         self.assertEqual(spotify_skill.to_uri(CHILL), "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6")

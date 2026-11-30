@@ -50,9 +50,9 @@
     {
       "id": "spotify",
       "name": "Spotify",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "min_mirage": "3.3.0",
-      "summary": "Plays your playlists and songs on Spotify, and pauses, skips, shuffles, repeats and likes by voice. No Spotify login.",
+      "summary": "Plays your playlists and songs on Spotify, and pauses, skips, shuffles, repeats and likes by voice. Connect it once and it all happens in the background.",
       "try": "play my chill playlist",
       "icon": "music",
       "names": [
@@ -80,19 +80,27 @@
       "pages": [
         {
           "id": "playlists",
-          "title": "Saved playlists"
+          "title": "Saved playlists and connecting"
+        }
+      ],
+      "settings": [
+        {
+          "key": "client_id",
+          "type": "text",
+          "label": "Client ID",
+          "help": "From your app at developer.spotify.com (Settings). Then press Connect Spotify under Saved playlists and connecting."
         }
       ],
       "files": [
         {
           "path": "skill.json",
-          "sha256": "94afd6efa862b9003b2bda1712045c381e9f15cb147cdbb60ce3d4174d8551b4",
-          "size": 651
+          "sha256": "28135a4aa52b3600845ddee2049fea4f4e7829c9a87e2797bafac4021df05e75",
+          "size": 921
         },
         {
           "path": "skill.py",
-          "sha256": "cf666494119034ef808c3df0effd2641a600a57cf9fd96d206dfdc1eeefd3dea",
-          "size": 17369
+          "sha256": "effada3cf6807d24d680b7600ddd965875e100b1434ceed86adb1be375f51628",
+          "size": 30772
         }
       ]
     }
