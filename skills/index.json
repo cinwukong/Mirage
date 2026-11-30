@@ -192,6 +192,66 @@
           "size": 30772
         }
       ]
+    },
+    {
+      "id": "weather",
+      "name": "Weather",
+      "version": "1.0.0",
+      "min_mirage": "3.6.0",
+      "summary": "Today's and tomorrow's weather for your city, or any city you name. Free, from Open-Meteo, no account needed.",
+      "try": "what's the weather",
+      "icon": "cloud",
+      "always_tools": true,
+      "phrases": [
+        "what's the weather",
+        "will it rain tomorrow",
+        "how cold is it",
+        "weather in <city>"
+      ],
+      "suggest_for": [
+        "\\b(?:weather|temperature|forecast)\\b",
+        "\\b(?:will|is) it (?:going to )?(?:rain|snow)\\b",
+        "\\bhow (?:hot|cold|warm) is it\\b"
+      ],
+      "imports": {
+        "city": "weather_city"
+      },
+      "settings": [
+        {
+          "key": "city",
+          "type": "text",
+          "label": "Your city",
+          "help": "Like Stockholm. The weather is for here unless you name another city."
+        },
+        {
+          "key": "units",
+          "type": "choice",
+          "label": "Degrees",
+          "options": [
+            [
+              "celsius",
+              "Celsius"
+            ],
+            [
+              "fahrenheit",
+              "Fahrenheit"
+            ]
+          ],
+          "default": "celsius"
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "ba99abcb1c0473eebefd5bc8a56e0394dac9941ff7d11877ef6b833e35a239b2",
+          "size": 889
+        },
+        {
+          "path": "skill.py",
+          "sha256": "009f256b6976c0557fbc172810c1eaf9a855b5cf4c43bb1d4bfd64c4d9160bef",
+          "size": 5903
+        }
+      ]
     }
   ]
 }

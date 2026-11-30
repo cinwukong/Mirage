@@ -183,8 +183,6 @@ class Skills:
         if name == "list_reminders":
             items = e.reminders.upcoming()
             return "; ".join(f"{r['text']} {sk.say_time(datetime.fromisoformat(r['when']))}" for r in items) or "No reminders."
-        if name == "get_weather":
-            return sk.weather_report(e.cfg, args.get("day") or "today")
         if name == "set_timer":
             return a.set_timer(int(args["seconds"]), args.get("label", ""))
         if name == "take_screenshot":
@@ -230,7 +228,6 @@ TOOL_SPECS = [
     ("set_reminder", "Set a reminder that survives restarts. 'when' is local time as YYYY-MM-DDTHH:MM.",
      {"when": str, "text": str}),
     ("list_reminders", "List upcoming reminders.", {}),
-    ("get_weather", "Weather for the user's city. day is 'today' or 'tomorrow'.", {"day": str}),
     ("set_timer", "Start a countdown timer.", {"seconds": int, "label": str}),
     ("take_screenshot", "Save a screenshot to the Pictures folder.", {}),
     ("roblox_studio", "Control Roblox Studio. action: 'playtest', 'stop_playtest' or 'save'.", {"action": str}),
@@ -252,7 +249,7 @@ PC_TOOL_SPECS = [
                       "(leave empty for the one they're using).", {"action": str, "name": str}),
 ]
 PC_NAMES = {n for n, _, _ in PC_TOOL_SPECS}
-OPTIONAL = {"set_timer": {"label"}, "get_weather": {"day"}, "click": {"how"},
+OPTIONAL = {"set_timer": {"label"}, "click": {"how"},
             "search_chats": {"query", "when"},
             "scroll": {"amount", "target"}, "manage_window": {"name"}}
 

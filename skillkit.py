@@ -43,7 +43,7 @@ APP_FILE = re.compile(r"[\w.\-]{1,60}\.exe")
 KEY_COMBO = re.compile(r"[a-z0-9]{1,12}(?:\+[a-z0-9]{1,12}){0,3}")  # like ctrl+shift+s
 OS_KEYS = {"win", "windows", "lwin", "rwin", "super", "cmd", "meta"}  # they reach Windows itself, not the app
 # Mirage settings a skill may take over once (skill.json "imports"): only ones meant for it, never keys or secrets
-IMPORTABLE = {"spotify_playlists"}
+IMPORTABLE = {"spotify_playlists", "weather_city"}
 # what Helpers.pc does (Screen control): Mirage's own window and screen code, with its safety checks
 PC_ACTIONS = {"find", "window", "side_by_side", "list", "desktop", "type", "screenshot", "lock", "close", "look"}
 WINDOW_HOWS = {"switch", "minimize", "maximize", "restore", "close", "left", "right", "other screen"}

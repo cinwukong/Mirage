@@ -1,5 +1,5 @@
 """
-Mirage skills: helpers for memory (topics, secrets), reminders, weather, quick facts and
+Mirage skills: helpers for memory (topics, secrets), reminders, quick facts and
 Roblox Studio helpers. Everything here works without the AI brain; the brain can also use it.
 """
 
@@ -330,61 +330,6 @@ class Reminders:
                     self.on_due(r)
                 except Exception:
                     pass
-
-
-# --------------------------------------------------------------------------- #
-# Weather (Open-Meteo: free, no key)
-# --------------------------------------------------------------------------- #
-WEATHER_CODES = {
-    0: "clear skies", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "icy fog",
-    51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
-    61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
-    71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light showers",
-    81: "showers", 82: "heavy showers", 85: "snow showers", 86: "heavy snow showers",
-    95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail",
-}
-
-
-def geocode(city: str):
-    q = urllib.parse.quote(city)
-    data = _http_json(f"https://geocoding-api.open-meteo.com/v1/search?name={q}&count=1&language=en&format=json")
-    res = (data.get("results") or [None])[0]
-    if not res:
-        return None
-    name = res.get("name", city)
-    if res.get("country"):
-        name += f", {res['country']}"
-    return {"lat": res["latitude"], "lon": res["longitude"], "name": name}
-
-
-def weather_report(cfg: dict, when="today") -> str:
-    loc = cfg.get("weather_location")
-    if not loc:
-        city = (cfg.get("weather_city") or "").strip()
-        if not city:
-            return "Tell me your city first: it's in Settings, under Skills."
-        loc = geocode(city)
-        if not loc:
-            return f"I couldn't find {city}."
-        cfg["weather_location"] = loc  # remember it so we don't look it up every time
-    url = (f"https://api.open-meteo.com/v1/forecast?latitude={loc['lat']}&longitude={loc['lon']}"
-           "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
-           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-           "&timezone=auto&forecast_days=2")
-    d = _http_json(url)
-    place = loc["name"].split(",")[0]
-    if when == "tomorrow":
-        i = 1
-        code = d["daily"]["weather_code"][i]
-        return (f"Tomorrow in {place}: {WEATHER_CODES.get(code, 'mixed weather')}, "
-                f"{round(d['daily']['temperature_2m_min'][i])} to {round(d['daily']['temperature_2m_max'][i])} degrees, "
-                f"{d['daily']['precipitation_probability_max'][i]} percent chance of rain.")
-    cur = d["current"]
-    rain = d["daily"]["precipitation_probability_max"][0]
-    return (f"It's {round(cur['temperature_2m'])} degrees and {WEATHER_CODES.get(cur['weather_code'], 'mixed')} "
-            f"in {place}, feels like {round(cur['apparent_temperature'])}. "
-            f"Today: {round(d['daily']['temperature_2m_min'][0])} to {round(d['daily']['temperature_2m_max'][0])}, "
-            f"{rain} percent chance of rain.")
 
 
 # --------------------------------------------------------------------------- #

@@ -271,7 +271,7 @@ function sendAsk() {
   api().send(t);
 }
 /* suggestions from what Mirage can do right now (a group you turned off isn't suggested) */
-const CHIPS = [["weather", "What's the weather?"], ["todos", "What's on my to-do list?"], ["timers", "Set a timer for 10 minutes"],
+const CHIPS = [["skill:weather", "What's the weather?"], ["todos", "What's on my to-do list?"], ["timers", "Set a timer for 10 minutes"],
                ["skill:apps", "Open Discord"], ["memory", "What do you remember about me?"], ["reminders", "What are my reminders?"],
                ["time", "What time is it?"], ["skill:browser", "Search for cheap headphones"]];
 function renderChips() {
@@ -383,16 +383,8 @@ const SKILL_INFO = {
   timers: ["clock", "Timers by voice, with an alarm when they're done."],
   reminders: ["bell", "Reminders at a time, read back or cleared."],
   roblox: ["cube", "Playtest, stop and save in Roblox Studio."],
-  weather: ["cloud", "Weather for your city, today and tomorrow."],
 };
 const SKILL_MORE = {
-  weather: () => {
-    const i = h("input", { type: "text", placeholder: "e.g. Stockholm", "aria-label": "Weather city" });
-    i.value = C().weather_city || "";
-    i.addEventListener("change", () => setCfg({ weather_city: i.value.trim(), weather_location: null }));
-    return [h("div", { class: "line-row" }, h("b", {}, "City"), i),
-            h("div", { class: "line-row" }, h("span"), btn("Test the weather", () => api().send("what's the weather").then(() => show("home"))))];
-  },
 };
 const cleanExample = e => e.replace(/\s*\(.*?\)\s*/g, " ").trim();
 function setBuiltin(id, on) {

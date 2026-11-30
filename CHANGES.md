@@ -3,6 +3,10 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.6.0
+- New skill: Weather. Today's and tomorrow's weather for your city, and now for any city you name (“weather in Paris”). Pick Celsius or Fahrenheit.
+- Weather is no longer built in, so add Weather on the Skills page to keep it. Your city moves over by itself.
+
 ## 3.5.0
 - New skill: Browser. It searches the web, opens sites by their address, plays YouTube, works your tabs (new, next, previous, back, forward, reload, reopen), and pauses or skips what plays in the browser.
 - Searching, YouTube, the media keys and opening websites by address are no longer built in, so add Browser on the Skills page to keep them. Your own website names under Shortcuts still open without it.

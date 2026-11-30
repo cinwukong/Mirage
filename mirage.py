@@ -139,8 +139,6 @@ DEFAULT_CONFIG = {
     "hologram_style": "orb",             # "orb" or "logo" (the purple headband)
     "subtitles_enabled": True,           # show Mirage's replies as text under the hologram
     "subtitles_show_you": False,         # also show what you said
-    "weather_city": "",
-    "weather_location": None,            # filled in automatically from weather_city
     "roblox_games": {},                  # name -> .rbxl file path or place id
     "spotify_playlists": {},             # before 3.3: name -> Spotify link; the Spotify skill takes them over
     "brain": "local",                    # "local" (Mirage's own AI), "claude_code", "api" or "off"
@@ -1323,8 +1321,6 @@ class Engine:
         if self.cfg.get("voice_engine") == "mirage" and any(
                 k in changes and changes[k] != old.get(k) for k in ("kokoro_voice", "voice_rate", "voice_pitch", "voice_robot", "voice_engine")):
             self.warm_voice()
-        if "weather_city" in changes:
-            self.cfg["weather_location"] = None
         if "github_token" in changes:
             import updater
             updater.TOKEN = (changes["github_token"] or "").strip()
@@ -1930,18 +1926,6 @@ class Engine:
             if not self.brain.available():
                 return say(f"I couldn't find {target} on this PC.")
 
-        # ---- weather ----
-        if on("weather") and re.search(r"^(?:what'?s|what is|how'?s|how is|tell me) (?:the )?(?:weather|temperature)\b|"
-                                       r"^weather\b|\bweather (?:today|tomorrow|like|forecast)\b|\bhow (?:hot|cold|warm) is it\b|"
-                                       r"\b(?:will|is) it (?:going to )?(?:rain|snow)\b|\bdo i need (?:an umbrella|a jacket)\b", text) \
-                and not re.search(r"\bin (?!the |a |an )[a-z]", text) and not re.search(r"\bnext (?:week|month)\b", text):
-            # weather somewhere else, or further ahead, goes to Claude
-            try:
-                return say(sk.weather_report(self.cfg, "tomorrow" if "tomorrow" in text else "today"))
-            except Exception as e:
-                log(f"Weather failed: {e}")
-                return say("I couldn't get the weather right now.")
-
         # ---- time and date ----
         if on("time"):
             if re.fullmatch(r"(?:what time is it|what'?s the time|what is the time|tell me the time|time)(?: now| right now)?", text):
@@ -1979,7 +1963,6 @@ BUILTIN_GROUPS = [
     ("timers", "Timers", ["set a timer for 10 minutes", "remind me in 5 minutes"]),
     ("reminders", "Reminders", ["remind me at 5 pm to stretch", "what are my reminders", "clear my reminders"]),
     ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game", "open my game obby in studio"]),
-    ("weather", "Weather", ["what's the weather", "will it rain tomorrow"]),
     ("time", "Time and date", ["what time is it", "what's the date"]),
     ("quiet", "Quiet mode", ["do not disturb for 2 hours", "quiet mode until 6 pm", "you can talk again"]),
     ("greetings", "Greetings", ["hello"]),
