@@ -319,13 +319,7 @@ class Bridge:
             text = sk.spoken_fact(f["text"])
             memories.append({"id": f["id"], "when": when, "text": text, "topic": f["topic"] or "Other",
                              "noticed": f["noticed"]})
-        todos = [{"i": i, "text": t, "done": d} for i, t, d in mem.todo_entries()]
-        todos.sort(key=lambda x: x["done"])
-        reminders = [{"id": r["id"], "text": r["text"][:1].upper() + r["text"][1:],
-                      "when": sk.say_time(datetime.fromisoformat(r["when"]))[0:1].upper()
-                      + sk.say_time(datetime.fromisoformat(r["when"]))[1:]}
-                     for r in e.reminders.upcoming()]
-        return {"memories": memories, "todos": todos, "reminders": reminders,
+        return {"memories": memories,
                 "chats_on": bool(e.chats and e.cfg.get("chat_history", True))}
 
     def get_chats(self, query=""):
@@ -344,28 +338,6 @@ class Bridge:
             return {"message": "Remembered."}
         if kind == "forget":
             mem.delete_fact(int(payload))
-            return {}
-        if kind == "add_todo":
-            mem.add_todo(str(payload))
-            return {}
-        if kind == "toggle_todo":
-            mem.toggle_todo(int(payload))
-            return {}
-        if kind == "delete_todo":
-            mem.delete_todo(int(payload))
-            return {}
-        if kind == "add_reminder":
-            text = str(payload)
-            when, rest = sk.parse_when(text if "remind" in text else "remind me " + text)
-            if when is None:
-                return {"error": "Add a time, like “in 20 minutes to stretch” or “at 5 pm to call mom”."}
-            import re
-            what = re.sub(r"^.*?\bremind me\b\s*", "", rest)
-            what = re.sub(r"^(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
-            e.reminders.add(when, what)
-            return {"message": f"Reminder set {sk.say_time(when)}."}
-        if kind == "delete_reminder":
-            e.reminders.remove(int(payload))
             return {}
         if kind == "clear_chats":
             if e.chats:

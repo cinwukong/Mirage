@@ -2,9 +2,9 @@
 
 A voice assistant for Windows that runs on your own PC. Say **"Mirage"**, then what you want.
 
-- **Shortcuts that need no AI:** your own website names, timers, reminders, your to-do list and memory. Instant, offline and free.
+- **Shortcuts that need no AI:** your own website names and memory. Instant, offline and free.
 - **Skills you add:** App opening (any app or game by name), Spotify (playlists, play, pause, skip, shuffle,
-  like), Browser (search, sites, YouTube, tabs), Weather and Screen control (windows, typing, screenshots, and the brain using your mouse and keyboard), from the
+  like), Browser (search, sites, YouTube, tabs), Weather, Calendar (timers, reminders, to-dos) and Screen control (windows, typing, screenshots, and the brain using your mouse and keyboard), from the
   Skills page. Add only what you use.
 - **Its own brain:** an open AI model on your graphics card answers questions, holds a conversation, can look at
   your screen and use your mouse and keyboard for you. Free and private. Claude works too, if you'd rather.

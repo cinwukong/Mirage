@@ -101,6 +101,58 @@
       ]
     },
     {
+      "id": "calendar",
+      "name": "Calendar",
+      "version": "1.0.0",
+      "min_mirage": "3.7.0",
+      "summary": "Timers (named, listed, cancelled, kept through a restart), reminders at a time or on a weekday like “friday at 3”, and your to-do list.",
+      "try": "remind me friday at 3 to call mom",
+      "icon": "calendar",
+      "always_tools": true,
+      "phrases": [
+        "set a timer for <time>",
+        "how much time is left",
+        "cancel the timer",
+        "remind me <when> to <what>",
+        "what are my reminders",
+        "add <item> to my to-do list",
+        "what's on my to-do list",
+        "check off <item>"
+      ],
+      "suggest_for": [
+        "\\btimers?\\b",
+        "^(?:please )?remind me\\b",
+        "\\breminders?\\b",
+        "\\bto ?-?do\\b"
+      ],
+      "imports": {
+        "old_todos": "todos",
+        "old_reminders": "reminders"
+      },
+      "pages": [
+        {
+          "id": "reminders",
+          "title": "Reminders and timers"
+        },
+        {
+          "id": "todos",
+          "title": "To-do list"
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "783f3be0a8a35faebc62c9b2bc2905c65eb05ab395da9d72a1186eb24c70bb31",
+          "size": 850
+        },
+        {
+          "path": "skill.py",
+          "sha256": "fe4eb6ddfdcd2466306824e63cac7adb6747e8702ce347fd5f2147cea3b92e50",
+          "size": 28194
+        }
+      ]
+    },
+    {
       "id": "screen",
       "name": "Screen control",
       "version": "1.0.0",

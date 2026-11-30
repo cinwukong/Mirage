@@ -233,13 +233,6 @@ class Nudger:
                 out.append((f"fact:{f['id']}:{d}:today", f"Don't forget, it's today: {spoken}."))
             elif d == today + timedelta(days=1):
                 out.append((f"fact:{f['id']}:{d}:tomorrow", f"Heads up for tomorrow: {spoken}."))
-        # the to-do list, once a day in the afternoon or evening
-        if cfg.get("nudge_todos", True) and 15 <= now.hour < 21 and self.last_todo_day != today.isoformat():
-            todos = self.e.memory.todos()
-            if todos:
-                n = len(todos)
-                out.append(("todos", f"Quick nudge: you've got {n} thing{'s' if n != 1 else ''} on your to-do list"
-                                     + (f", like {todos[0]}." if todos[0] else ".")))
         rank = lambda k: 0 if k.endswith(":today") else 1 if k.endswith(":tomorrow") else 2
         return sorted([(k, t) for k, t in out if k not in self.said], key=lambda kt: rank(kt[0]))
 
@@ -295,8 +288,6 @@ class Nudger:
         key, text = found[0]
         self.last_nudge = time.time()
         self.said[key] = date.today().isoformat()
-        if key == "todos":
-            self.last_todo_day = date.today().isoformat()
         self._save()
         self.e.speak_up(text)
         return True

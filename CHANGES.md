@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.7.0
+- New skill: Calendar. Timers now have names (“set a pasta timer for 10 minutes”), tell you how long is left, can be cancelled, and keep running through a restart.
+- Reminders on a weekday: “remind me friday at 3 to call mom”. If you leave out when, Mirage asks.
+- Timers, reminders and the to-do list are no longer built in, so add Calendar on the Skills page to keep them. Your to-dos and reminders move over by themselves. They're on Calendar's pages now, not the Memory page.
+
 ## 3.6.0
 - New skill: Weather. Today's and tomorrow's weather for your city, and now for any city you name (“weather in Paris”). Pick Celsius or Fahrenheit.
 - Weather is no longer built in, so add Weather on the Skills page to keep it. Your city moves over by itself.

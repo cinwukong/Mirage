@@ -69,6 +69,15 @@ class Env:
         self.pressed.append((app, keys))
         return True
 
+    rang = []
+    taken = []
+
+    def taken_over(self, key):
+        self.taken.append(key)
+
+    def alarm(self, text):
+        self.rang.append(text)
+
     pc_calls = []
 
     def pc(self, action, args):
@@ -136,6 +145,7 @@ class SkillSetTest(unittest.TestCase):
         self.env.cfg = {"spotify_playlists": {"other": "y"}}
         self.skills()
         self.assertNotIn("other", saved.read_text(encoding="utf-8"))  # only the first time
+        self.assertEqual(self.env.taken, ["spotify_playlists"])  # Mirage is told, so it never hands it over again
 
     def test_only_settings_meant_for_skills_can_be_taken_over(self):
         self.env.cfg = {"anthropic_api_key": "sk-secret"}
@@ -144,6 +154,14 @@ class SkillSetTest(unittest.TestCase):
         self.skills()
         saved = self.dir / "_data" / "spotify" / "settings.json"
         self.assertFalse(saved.exists() and "sk-secret" in saved.read_text(encoding="utf-8"))
+
+    def test_a_skill_can_ring_an_alarm(self):
+        add_skill(self.dir, "calendar", CLAIMER.format(verb="remind", score=1, sid="calendar"))
+        h = self.skills()._now.helpers["calendar"]
+        self.env.rang = []
+        h.alarm("Your  pasta timer\nis done.")
+        h.alarm("   ")
+        self.assertEqual(self.env.rang, ["Your pasta timer is done."])  # one line; nothing for nothing
 
     def test_keys_only_in_the_skills_own_app_and_never_the_windows_key(self):
         add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"), apps=["spotify.exe"])

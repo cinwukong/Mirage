@@ -112,7 +112,6 @@ DEFAULT_CONFIG = {
     "auto_learn": True,            # Mirage's own brain notices lasting facts about you in conversations
     "chat_history": True,          # keep a searchable history of conversations on this PC
     "nudges": True,                # Mirage may speak up on its own (dates, due tasks, to-dos)
-    "nudge_todos": True,           # once a day in the afternoon, if the to-do list has things on it
     "quiet_hours": True,
     "quiet_from": 23,              # no speaking up on its own from this hour…
     "quiet_to": 8,                 # …until this one
@@ -721,13 +720,6 @@ class Actions:
             subprocess.Popen(["loginctl", "lock-session"])
         return "Locking."
 
-    def set_timer(self, seconds: int, label: str = "") -> str:
-        def done():
-            beep(); beep()
-            self.say(f"Your {label + ' ' if label else ''}timer is done.")
-        threading.Timer(seconds, done).start()
-        return f"Timer set for {describe_duration(seconds)}."
-
     def tell_time(self) -> str:
         return f"It's {datetime.now().strftime('%H:%M')}."
 
@@ -775,15 +767,6 @@ def parse_duration(text: str) -> int:
     return int(seconds)
 
 
-def describe_duration(s: int) -> str:
-    parts = []
-    for name, size in (("hour", 3600), ("minute", 60), ("second", 1)):
-        if s >= size:
-            n, s = divmod(s, size)
-            parts.append(f"{n} {name}{'s' if n != 1 else ''}")
-    return " and ".join(parts) or "0 seconds"
-
-
 # --------------------------------------------------------------------------- #
 # The engine
 # --------------------------------------------------------------------------- #
@@ -827,9 +810,32 @@ class SkillEnv:
         log(msg)
 
     def config(self, key):
-        """One of Mirage's own settings, read only (a skill taking over settings that used to be Mirage's)."""
+        """One of Mirage's own settings, read only (a skill taking over settings that used to be Mirage's). And
+        what Calendar takes over from before 3.7.0: "todos" (the open to-do items) and "reminders"."""
+        if key in (self.e.cfg.get("taken_over_by_skills") or []):
+            return None  # a skill has it already
+        if key == "todos":
+            return self.e.memory.todos() or None
+        if key == "reminders":
+            try:
+                return json.loads((DATA_DIR / "reminders.json").read_text(encoding="utf-8")) or None
+            except Exception:
+                return None
         value = self.e.cfg.get(key)
         return json.loads(json.dumps(value)) if value is not None else None
+
+    def taken_over(self, key):
+        """A skill took this over (skill.json imports): it's never handed over again."""
+        done = list(self.e.cfg.get("taken_over_by_skills") or [])
+        if key not in done:
+            self.e.cfg["taken_over_by_skills"] = done + [key]
+            save_config(self.e.cfg)
+
+    def alarm(self, text):
+        log(f"Alarm: {text}")
+        beep(); beep()
+        self.e.emit("reminder", text)  # a notification, for when you're away from the PC
+        self.e.voice.say(text)
 
     def media(self, action):
         self.e.actions.media(action)
@@ -921,7 +927,6 @@ class Engine:
         self._cmd_n = 0                  # counts commands, so a reply you cut off stays quiet
         self._follow_lock = threading.Lock()
         self._follow_pending = False     # open the follow-up window once Mirage stops talking
-        self._expect = None              # what Mirage just asked you for ("timer")
         self._await_cap = 0.0
         self._echo_at = 0.0              # when Mirage last heard its own voice through speakers
         self.running = True
@@ -946,7 +951,6 @@ class Engine:
         except Exception as e:
             log(f"Chat history unavailable: {e}")
             self.chats = None
-        self.reminders = skills.Reminders(self._reminder_due)
         self._last_reply = None
         import speech
         self.speech_mod = speech
@@ -1076,7 +1080,6 @@ class Engine:
         with self._follow_lock:
             self._follow_pending = False
             self.awaiting_until = 0
-            self._expect = None
         if not self.voice.speaking.is_set():
             self.set_status(self.idle_status())
 
@@ -1712,12 +1715,6 @@ class Engine:
         except Exception as e:
             return f"I couldn't open that: {e}"
 
-    def _reminder_due(self, r):
-        log(f"Reminder due: {r['text']}")
-        beep(); beep()
-        self.emit("reminder", r["text"])
-        self.voice.say(f"Reminder: {r['text']}")
-
     # ---- command router ----
     def handle(self, text: str):
         text = text.lower().strip().rstrip(".!?")
@@ -1754,10 +1751,6 @@ class Engine:
 
         if cancel:
             return
-
-        expect, self._expect = self._expect, None
-        if expect == "timer" and on("timers") and parse_duration(text) > 0 and len(text.split()) <= 6:
-            return say(a.set_timer(parse_duration(text)))  # the answer to "How long should the timer be?"
 
         # ---- Mirage itself ----
         if on("mirage"):
@@ -1846,57 +1839,6 @@ class Engine:
                 parts = [sk.spoken_fact(text) for source, text in hits[:2]]
                 return say("Here's what I have: " + ". ".join(p.rstrip(".") for p in parts)[:320] + ".")
 
-        # ---- to-do list ----
-        if on("todos"):
-            m = re.match(r"^(?:add|put) (.+?) (?:to|on) (?:my |the )?(?:to ?do|to-do|todo)(?: list)?$", text)
-            if m:
-                mem.add_todo(m.group(1))
-                return say(f"Added {m.group(1)} to your to-do list.")
-            if re.search(r"\b(?:what'?s|what is|read|show me|tell me|go through) (?:on )?(?:my|the) (?:to ?do|to-do|todo)", text) \
-                    or re.fullmatch(r"(?:my )?(?:to ?do|to-do|todo)(?: list)?", text):
-                items = mem.todos()
-                if not items:
-                    return say("Your to-do list is empty.")
-                more = f", and {len(items) - 5} more" if len(items) > 5 else ""
-                return say(f"You have {len(items)} thing{'s' if len(items) != 1 else ''} to do: "
-                           + "; ".join(items[:5]) + more + ".")
-            m = re.match(r"^(?:mark|check off|tick off|cross off|complete) (.+?)(?: as done| as complete| off)?"
-                         r"(?: on my (?:to ?do|to-do|todo) list)?$", text) or re.match(r"^i (?:finished|did|completed) (.+)$", text)
-            if m:
-                done = mem.complete_todo(m.group(1))
-                return say(f"Nice. Checked off {done}." if done else "I couldn't find that on your to-do list.")
-
-        # ---- timers (before reminders, so "remind me in 10 minutes" with nothing to remind is a timer) ----
-        if on("timers") and re.search(r"\b(set (a )?timer|timer for|start a timer)\b|^remind me in [\w\s]+$", text) \
-                and not re.search(r"\bremind me in .+ (to|that|about) ", text):
-            secs = parse_duration(text)
-            if secs <= 0:
-                self._expect = "timer"
-                return say("How long should the timer be?")
-            return say(a.set_timer(secs))
-
-        # ---- reminders ----
-        if on("reminders"):
-            if re.search(r"\b(?:what are|list|read|tell me) (?:all )?my reminders\b|\bdo i have any reminders\b", text):
-                items = self.reminders.upcoming()
-                if not items:
-                    return say("You have no reminders.")
-                parts = [f"{r['text']} {sk.say_time(datetime.fromisoformat(r['when']))}" for r in items[:4]]
-                return say("Your reminders: " + "; ".join(parts) + ".")
-            if re.search(r"\b(?:cancel|clear|delete|remove) (?:all )?(?:of )?my reminders\b", text):
-                n = self.reminders.clear()
-                return say(f"Cleared {n} reminder{'s' if n != 1 else ''}." if n else "You had no reminders.")
-            if re.match(r"^(?:please )?remind me\b", text):
-                when, rest = sk.parse_when(text)
-                what = re.sub(r"^.*?\bremind me\b\s*", "", rest)
-                what = re.sub(r"^(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
-                what = re.sub(r"\bmy\b", "your", what)
-                if when is None:
-                    return say("When should I remind you? Say for example: remind me at 5 pm to stretch.")
-                self.reminders.add(when, what)
-                self.emit("reminders_changed")
-                return say(f"Okay, I'll remind you {sk.say_time(when)}.")
-
         # ---- skills: the one that owns this command carries it out (GLOSSARY: owner) ----
         reply = self.skillset.handle(text)
         if reply is not None:
@@ -1959,9 +1901,6 @@ BUILTIN_GROUPS = [
     ("mirage", "Mirage itself", ["shut down", "show yourself", "mute the mic"]),
     ("memory", "Memory", ["remember that my favourite colour is purple", "forget about my colour", "what do you know about me",
                           "get to know me", "what did we talk about yesterday"]),
-    ("todos", "To-do list", ["add buy milk to my to-do list", "what's on my to-do list", "check off buy milk"]),
-    ("timers", "Timers", ["set a timer for 10 minutes", "remind me in 5 minutes"]),
-    ("reminders", "Reminders", ["remind me at 5 pm to stretch", "what are my reminders", "clear my reminders"]),
     ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game", "open my game obby in studio"]),
     ("time", "Time and date", ["what time is it", "what's the date"]),
     ("quiet", "Quiet mode", ["do not disturb for 2 hours", "quiet mode until 6 pm", "you can talk again"]),

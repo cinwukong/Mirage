@@ -43,6 +43,7 @@ const ICONS = {
   cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
   list: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
   cube: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
@@ -271,8 +272,8 @@ function sendAsk() {
   api().send(t);
 }
 /* suggestions from what Mirage can do right now (a group you turned off isn't suggested) */
-const CHIPS = [["skill:weather", "What's the weather?"], ["todos", "What's on my to-do list?"], ["timers", "Set a timer for 10 minutes"],
-               ["skill:apps", "Open Discord"], ["memory", "What do you remember about me?"], ["reminders", "What are my reminders?"],
+const CHIPS = [["skill:weather", "What's the weather?"], ["skill:calendar", "What's on my to-do list?"], ["skill:calendar", "Set a timer for 10 minutes"],
+               ["skill:apps", "Open Discord"], ["memory", "What do you remember about me?"], ["skill:calendar", "What are my reminders?"],
                ["time", "What time is it?"], ["skill:browser", "Search for cheap headphones"]];
 function renderChips() {
   const off = C().builtins_off || [];
@@ -316,25 +317,6 @@ async function renderMemory() {
     else renderFacts(ul, M.memories);
     return;
   }
-  // calendar: reminders, then the to-do list
-  const rem = h("ul", { class: "list" });
-  if (!M.reminders.length) rem.append(h("li", { class: "empty" }, "No reminders. Say “mirage, remind me at 5 pm to …”."));
-  for (const it of M.reminders)
-    rem.append(h("li", {}, h("span", { class: "when" }, it.when), h("span", { class: "t" }, it.text),
-      delBtn("Delete the reminder “" + it.text + "”", () => api().memory_action("delete_reminder", it.id).then(renderMemory))));
-  const todo = h("ul", { class: "list" });
-  if (!M.todos.length) todo.append(h("li", { class: "empty" }, "Nothing on your to-do list. Say “mirage, add … to my to-do list”."));
-  for (const it of M.todos)
-    todo.append(h("li", { class: it.done ? "done" : "" },
-      h("button", { class: "check" + (it.done ? " on" : ""), role: "checkbox", "aria-checked": it.done ? "true" : "false", "aria-label": it.text,
-        onclick: () => api().memory_action("toggle_todo", it.i).then(renderMemory) }),
-      h("span", { class: "t" }, it.text),
-      delBtn("Delete “" + it.text + "”", () => api().memory_action("delete_todo", it.i).then(renderMemory))));
-  body.append(
-    h("section", { class: "mem-section", "aria-labelledby": "remH" }, h("h2", { class: "label", id: "remH" }, "Reminders"),
-      adder("in 20 minutes to stretch, or at 5 pm to call mom", "New reminder", "add_reminder", renderMemory), rem),
-    h("section", { class: "mem-section", "aria-labelledby": "todoH", style: "margin-top: 28px" }, h("h2", { class: "label", id: "todoH" }, "To-do"),
-      adder("Add a to-do", "New to-do", "add_todo", renderMemory), todo));
 }
 function renderFacts(ul, items) {
   // grouped by who or what they're about: you first, then the rest A to Z
@@ -379,9 +361,6 @@ async function fillChats(ul, q) {
 /* Mirage's built-in command groups (GLOSSARY: built-in), until a skill takes each one over. */
 const CORE = ["mirage", "memory", "quiet", "time", "greetings", "facts"];
 const SKILL_INFO = {
-  todos: ["list", "Add to your to-do list, read it out and check things off."],
-  timers: ["clock", "Timers by voice, with an alarm when they're done."],
-  reminders: ["bell", "Reminders at a time, read back or cleared."],
   roblox: ["cube", "Playtest, stop and save in Roblox Studio."],
 };
 const SKILL_MORE = {
@@ -876,9 +855,8 @@ const GROUPS = [
       const dnd = quietUntil() > Date.now();
       const on = C().nudges !== false;
       return [
-        row("Speak up on its own", "Only when it's worth it: a birthday or date it remembers is coming up, and once a day your to-do list. It waits until you're at the PC and not busy. Your own reminders and timers always come through.",
+        row("Speak up on its own", "Only when it's worth it: a birthday or date it remembers is coming up. It waits until you're at the PC and not busy. Your own reminders and timers always come through.",
           toggleEl(on, v => setCfg({ nudges: v }, true), "Speak up on its own")),
-        on && toggle("nudge_todos", "Mention my to-do list", "Once a day, in the afternoon or evening, if there's something on it."),
         on && row("Quiet hours", "No speaking up on its own during these hours.",
           selectEl(hours(), String(C().quiet_from ?? 23), v => setCfg({ quiet_from: +v }), [], "Quiet from"), h("span", { class: "muted" }, "to"),
           selectEl(hours(), String(C().quiet_to ?? 8), v => setCfg({ quiet_to: +v }), [], "Quiet until"),

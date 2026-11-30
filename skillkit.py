@@ -21,8 +21,8 @@ these), always_tools (offer its tools to the brain every time), phrases (what it
 suggest_for (patterns of commands it would do, for suggestions), imports ({its setting: a Mirage setting in
 IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
 
-The helpers a skill gets (Helpers): say, ask, start, open_link, media, press_in, pc (only with "pc": true in
-skill.json), choose, log, settings, data_dir.
+The helpers a skill gets (Helpers): say, alarm, ask, start, open_link, media, press_in, pc (only with "pc": true
+in skill.json), choose, log, settings, data_dir.
 """
 
 import importlib.util
@@ -43,7 +43,7 @@ APP_FILE = re.compile(r"[\w.\-]{1,60}\.exe")
 KEY_COMBO = re.compile(r"[a-z0-9]{1,12}(?:\+[a-z0-9]{1,12}){0,3}")  # like ctrl+shift+s
 OS_KEYS = {"win", "windows", "lwin", "rwin", "super", "cmd", "meta"}  # they reach Windows itself, not the app
 # Mirage settings a skill may take over once (skill.json "imports"): only ones meant for it, never keys or secrets
-IMPORTABLE = {"spotify_playlists", "weather_city"}
+IMPORTABLE = {"spotify_playlists", "weather_city", "todos", "reminders"}
 # what Helpers.pc does (Screen control): Mirage's own window and screen code, with its safety checks
 PC_ACTIONS = {"find", "window", "side_by_side", "list", "desktop", "type", "screenshot", "lock", "close", "look"}
 WINDOW_HOWS = {"switch", "minimize", "maximize", "restore", "close", "left", "right", "other screen"}
@@ -108,6 +108,13 @@ class Helpers:
     def say(self, text):
         """Say something now (for a reply, return the text from claim's function instead)."""
         self._s.env.say(text)
+
+    def alarm(self, text):
+        """Ring: two beeps, a notification, and Mirage says text (a timer or reminder going off). It comes through
+        even when Mirage is keeping quiet."""
+        text = " ".join(str(text or "").split())[:300]
+        if text:
+            self._s.env.alarm(text)
 
     def ask(self, question, on_answer):
         """Ask you something. Return what this returns (the question) as the reply; your next command goes to
@@ -202,6 +209,8 @@ class SkillSet:
                         value = self.env.config(core_key)
                         if value:
                             helpers.settings.set(key, value)
+                            if hasattr(self.env, "taken_over"):
+                                self.env.taken_over(core_key)  # never handed over again, even to the skill added anew
                 new.skills[sid] = (manifest, module.Skill(helpers))
                 new.helpers[sid] = helpers
             except Exception as e:

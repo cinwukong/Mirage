@@ -111,9 +111,6 @@ def context_block(engine, text: str, fresh: bool = False) -> str:
         if more:
             parts.append("Other things you remember:\n" + "\n".join(
                 f"- {f['text']}" + (f" ({f['topic']})" if f["topic"] and f["topic"] not in f["text"] else "") for f in more))
-        todos = mem.todos()[:12]
-        if todos:
-            parts.append("Open to-do items: " + "; ".join(todos))
         missing = [s for s in getattr(engine, "skill_catalog", []) or [] if s.get("id") not in engine.skillset.loaded]
         if missing:
             parts.append("Skills the user hasn't added (they add them on Mirage's Skills page; you can't add them): "
@@ -165,26 +162,6 @@ class Skills:
         if name == "search_memory":
             hits = e.memory.search(args["query"], 8)
             return "\n".join(f"[{source}] {text}" for source, text in hits) or "Nothing about that in Mirage's memory."
-        if name == "add_todo":
-            e.memory.add_todo(args["item"])
-            e.emit("memory_changed")
-            return "Added to the to-do list."
-        if name == "list_todos":
-            return "; ".join(e.memory.todos()) or "The to-do list is empty."
-        if name == "complete_todo":
-            done = e.memory.complete_todo(args["item"])
-            e.emit("memory_changed")
-            return f"Checked off: {done}" if done else "No matching to-do item."
-        if name == "set_reminder":
-            when = datetime.fromisoformat(args["when"])
-            e.reminders.add(when, args["text"])
-            e.emit("reminders_changed")
-            return f"Reminder set {sk.say_time(when)}."
-        if name == "list_reminders":
-            items = e.reminders.upcoming()
-            return "; ".join(f"{r['text']} {sk.say_time(datetime.fromisoformat(r['when']))}" for r in items) or "No reminders."
-        if name == "set_timer":
-            return a.set_timer(int(args["seconds"]), args.get("label", ""))
         if name == "take_screenshot":
             return a.screenshot()
         if name in PC_NAMES:  # the mouse and keyboard, including typing: only with the setting on, and always via Hands
@@ -218,17 +195,10 @@ class Skills:
 
 TOOL_SPECS = [
     ("remember", "Save a fact about the user or their projects to long-term memory.", {"fact": str}),
-    ("search_memory", "Search what Mirage remembers about the user, and their to-do list.", {"query": str}),
+    ("search_memory", "Search what Mirage remembers about the user.", {"query": str}),
     ("search_chats", "Search your past conversations with the user. query: words to look for (may be empty); "
                      "when: 'today', 'yesterday', 'this week', 'last week', a weekday, YYYY-MM-DD, or empty for any time.",
      {"query": str, "when": str}),
-    ("add_todo", "Add an item to the user's to-do list.", {"item": str}),
-    ("list_todos", "List the user's open to-do items.", {}),
-    ("complete_todo", "Check off a to-do item, matched by its words.", {"item": str}),
-    ("set_reminder", "Set a reminder that survives restarts. 'when' is local time as YYYY-MM-DDTHH:MM.",
-     {"when": str, "text": str}),
-    ("list_reminders", "List upcoming reminders.", {}),
-    ("set_timer", "Start a countdown timer.", {"seconds": int, "label": str}),
     ("take_screenshot", "Save a screenshot to the Pictures folder.", {}),
     ("roblox_studio", "Control Roblox Studio. action: 'playtest', 'stop_playtest' or 'save'.", {"action": str}),
 ]
@@ -249,7 +219,7 @@ PC_TOOL_SPECS = [
                       "(leave empty for the one they're using).", {"action": str, "name": str}),
 ]
 PC_NAMES = {n for n, _, _ in PC_TOOL_SPECS}
-OPTIONAL = {"set_timer": {"label"}, "click": {"how"},
+OPTIONAL = {"click": {"how"},
             "search_chats": {"query", "when"},
             "scroll": {"amount", "target"}, "manage_window": {"name"}}
 
