@@ -189,6 +189,13 @@ class SkillSetTest(unittest.TestCase):
         self.assertEqual(sorted(before.skills), ["apps"])  # ... and the old set is left as it was for whoever has it
         self.assertEqual(s.page("nope", "apps")["items"], [])  # a page of a skill that isn't there says so
 
+    def test_a_claim_of_0_only_counts_when_no_other_skill_wants_it(self):
+        add_skill(self.dir, "browser", CLAIMER.format(verb="play", score=0, sid="browser"), apps=["brave.exe"])
+        self.assertEqual(self.skills().handle("play lofi"), "browser did play lofi")  # alone: it's the one
+        add_skill(self.dir, "spotify", CLAIMER.format(verb="play", score=1, sid="spotify"))
+        self.env.front = "brave.exe"
+        self.assertEqual(self.skills().handle("play lofi"), "spotify did play lofi")  # even with the browser in front
+
     def test_otherwise_mirage_asks_once_and_remembers(self):
         add_skill(self.dir, "spotify", CLAIMER.format(verb="pause", score=2, sid="spotify"))
         add_skill(self.dir, "browser", CLAIMER.format(verb="pause", score=2, sid="browser"))

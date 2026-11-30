@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.5.0
+- New skill: Browser. It searches the web, opens sites by their address, plays YouTube, works your tabs (new, next, previous, back, forward, reload, reopen), and pauses or skips what plays in the browser.
+- Searching, YouTube, the media keys and opening websites by address are no longer built in, so add Browser on the Skills page to keep them. Your own website names under Shortcuts still open without it.
+- With Spotify added too, “play …” goes to Spotify and “play … on YouTube” to the browser.
+
 ## 3.4.0
 - New skill: Screen control. It switches, snaps and moves windows, types for you, takes screenshots (saved in Pictures, Mirage), locks the PC, closes windows and tabs, and looks at your screen. A faint purple line glows at the screen's edges while I look or act.
 - These are no longer built in, so add Screen control on the Skills page to keep them. It also replaces the "Use my mouse and keyboard" setting: with Screen control on, my brain can use your mouse and keyboard; without it, it can't.

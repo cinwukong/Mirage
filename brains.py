@@ -185,16 +185,6 @@ class Skills:
             return "; ".join(f"{r['text']} {sk.say_time(datetime.fromisoformat(r['when']))}" for r in items) or "No reminders."
         if name == "get_weather":
             return sk.weather_report(e.cfg, args.get("day") or "today")
-        if name == "open_website":
-            return a.open_website(args["site"]) or a.google(args["site"])
-        if name == "play_media":  # Spotify when its skill is added and on (unless YouTube was asked for), else YouTube
-            if (args.get("service") or "").lower() != "youtube":
-                on_spotify = e.skillset.run_tool("spotify_play", {"query": args["query"]})
-                if on_spotify is not None:
-                    return on_spotify
-            return e.play(args["query"], args.get("service"))
-        if name == "media_control":
-            return a.media(args["action"]) or "Done."
         if name == "set_timer":
             return a.set_timer(int(args["seconds"]), args.get("label", ""))
         if name == "take_screenshot":
@@ -241,12 +231,6 @@ TOOL_SPECS = [
      {"when": str, "text": str}),
     ("list_reminders", "List upcoming reminders.", {}),
     ("get_weather", "Weather for the user's city. day is 'today' or 'tomorrow'.", {"day": str}),
-    ("open_website", "Open a website by name or URL in the browser.", {"site": str}),
-    ("play_media", "Play a song, playlist or video: on Spotify when the user has added the Spotify skill (a saved "
-                   "playlist's name works as query), otherwise YouTube. service 'youtube' always means YouTube.",
-     {"query": str, "service": str}),
-    ("media_control", "Media keys: 'volume up', 'volume down', 'mute', 'pause', 'play', 'next', 'previous'.",
-     {"action": str}),
     ("set_timer", "Start a countdown timer.", {"seconds": int, "label": str}),
     ("take_screenshot", "Save a screenshot to the Pictures folder.", {}),
     ("roblox_studio", "Control Roblox Studio. action: 'playtest', 'stop_playtest' or 'save'.", {"action": str}),
@@ -268,7 +252,7 @@ PC_TOOL_SPECS = [
                       "(leave empty for the one they're using).", {"action": str, "name": str}),
 ]
 PC_NAMES = {n for n, _, _ in PC_TOOL_SPECS}
-OPTIONAL = {"set_timer": {"label"}, "play_media": {"service"}, "get_weather": {"day"}, "click": {"how"},
+OPTIONAL = {"set_timer": {"label"}, "get_weather": {"day"}, "click": {"how"},
             "search_chats": {"query", "when"},
             "scroll": {"amount", "target"}, "manage_window": {"name"}}
 

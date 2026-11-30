@@ -47,6 +47,7 @@ const ICONS = {
   cube: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   chat: '<path d="M5 5h14v10H9l-4 4z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   book: '<path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h12"/>',
   open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5H5V6h5"/>',
   keys: '<rect x="3" y="7" width="8" height="10" rx="2"/><rect x="13" y="7" width="8" height="10" rx="2"/>',
@@ -271,13 +272,14 @@ function sendAsk() {
 }
 /* suggestions from what Mirage can do right now (a group you turned off isn't suggested) */
 const CHIPS = [["weather", "What's the weather?"], ["todos", "What's on my to-do list?"], ["timers", "Set a timer for 10 minutes"],
-               ["open", "Open YouTube"], ["memory", "What do you remember about me?"], ["reminders", "What are my reminders?"],
-               ["time", "What time is it?"], ["search", "Search for cheap headphones"]];
+               ["skill:apps", "Open Discord"], ["memory", "What do you remember about me?"], ["reminders", "What are my reminders?"],
+               ["time", "What time is it?"], ["skill:browser", "Search for cheap headphones"]];
 function renderChips() {
   const off = C().builtins_off || [];
   const box = $("#chips");
   box.textContent = "";
-  for (const [group, text] of CHIPS.filter(c => !off.includes(c[0])).slice(0, 4))
+  const added = new Set((S.skills || []).filter(s => s.on).map(s => "skill:" + s.id));  // a skill's chip: only once added
+  for (const [group, text] of CHIPS.filter(c => c[0].startsWith("skill:") ? added.has(c[0]) : !off.includes(c[0])).slice(0, 4))
     box.append(h("button", { class: "chip", type: "button", onclick: () => api().send(text) }, text));
 }
 
@@ -381,10 +383,6 @@ const SKILL_INFO = {
   timers: ["clock", "Timers by voice, with an alarm when they're done."],
   reminders: ["bell", "Reminders at a time, read back or cleared."],
   roblox: ["cube", "Playtest, stop and save in Roblox Studio."],
-  play: ["play", "Play a song or video on YouTube. Spotify: the Spotify skill."],
-  media: ["speaker", "Volume, next, previous, pause and mute."],
-  search: ["search", "Search the web or YouTube."],
-  open: ["apps", "Open apps, websites and games by name."],
   weather: ["cloud", "Weather for your city, today and tomorrow."],
 };
 const SKILL_MORE = {
@@ -395,7 +393,6 @@ const SKILL_MORE = {
     return [h("div", { class: "line-row" }, h("b", {}, "City"), i),
             h("div", { class: "line-row" }, h("span"), btn("Test the weather", () => api().send("what's the weather").then(() => show("home"))))];
   },
-  open:() => [h("div", { class: "line-row" }, h("p", {}, "Give websites your own names under Shortcuts. Apps: the App opening skill."), btn("Go to Shortcuts", () => show("shortcuts")))],
 };
 const cleanExample = e => e.replace(/\s*\(.*?\)\s*/g, " ").trim();
 function setBuiltin(id, on) {

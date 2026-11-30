@@ -6,8 +6,8 @@ A skill is a folder with skill.json (what it is) and skill.py, which defines:
 
     class Skill:
         def __init__(self, mirage): ...            # mirage: the helpers (see Helpers below)
-        def claim(self, text):                     # -> None, or (how sure 1-3, function that does it and returns
-            ...                                    #    what to say; "" to say nothing)
+        def claim(self, text):                     # -> None, or (how sure 0-3, 0 = only if no other skill wants it;
+            ...                                    #    the function that does it, returning what to say; "" = nothing)
         def tools(self): ...                       # optional: [(name, description, {argument: str})] for the brain
         def run_tool(self, name, args): ...        # optional: -> text for the brain
         def page(self, name): ...                  # optional: a page of the Skills screen, as data (see ui)
@@ -294,8 +294,9 @@ class SkillSet:
         """GLOSSARY, owner: the app you named wins: a skill you named ("... on spotify"), else a skill that's sure
         because you named its app or game exactly (claim 3: "play aim lab"); then the app you're using; then the surest
         claim; then the answer you gave before for this kind of command (its first word: "play", "pause")."""
-        named = [c for c in claims if any(re.search(rf"\b{re.escape(n.lower())}\b", t) for n in now.says(c[1], "names"))]
-        best = named or [c for c in claims if c[0] >= 3] or claims
+        keen = [c for c in claims if c[0] > 0] or claims  # a claim of 0 only counts when nobody else wants it
+        named = [c for c in keen if any(re.search(rf"\b{re.escape(n.lower())}\b", t) for n in now.says(c[1], "names"))]
+        best = named or [c for c in keen if c[0] >= 3] or keen
         if len(best) > 1:
             front = (self.env.foreground() or "").lower()
             infront = [c for c in best if front and front in [a.lower() for a in now.says(c[1], "apps")]]

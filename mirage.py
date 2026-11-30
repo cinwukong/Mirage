@@ -636,28 +636,6 @@ class Actions:
             log(f"pyautogui unavailable: {e}")
             return None
 
-    def open_website(self, name_or_url: str) -> str:
-        sites = {k.lower(): v for k, v in self.cfg["websites"].items()}
-        key = name_or_url.lower().strip()
-        if key in sites:
-            url = sites[key]
-        elif re.match(r"^https?://", key):
-            url = name_or_url
-        elif "." in key and " " not in key:
-            url = "https://" + key
-        else:
-            return ""
-        webbrowser.open(url)
-        return f"Opening {name_or_url}."
-
-    def google(self, query: str) -> str:
-        webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
-        return f"Searching for {query}."
-
-    def youtube(self, query: str) -> str:
-        webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query))
-        return f"Here's {query} on YouTube."
-
     def open_own(self, name: str, sites=True) -> str:
         """One of your own names from the Shortcuts page: an app started exactly as you entered it, or a website
         (sites=False when the "Open websites" group is off). "" when it isn't one of yours, so skills (App opening)
@@ -1702,10 +1680,6 @@ class Engine:
             elif time.time() < self.awaiting_until:
                 self._take(text, follow=True)
 
-    def play(self, query, service=None):
-        """Play something on YouTube (the brain's play_media). Spotify is the Spotify skill's."""
-        return self.actions.youtube(query)
-
     def run_voice_command(self, cmd):
         """Run one of the user's own shortcuts. Returns what to say."""
         action, target = cmd.get("action", "open"), (cmd.get("target") or "").strip()
@@ -1778,7 +1752,7 @@ class Engine:
         # ... and so do your own names for apps and websites (Shortcuts page), before any skill
         m = OPEN_WORDS.match(text)
         if m:
-            reply = a.open_own(m.group(1).strip(), sites=on("open"))
+            reply = a.open_own(m.group(1).strip())
             if reply:
                 return say(reply)
 
@@ -1941,50 +1915,20 @@ class Engine:
             if re.fullmatch(r"save (?:the |my )?(?:game|place)(?: in studio)?", text):
                 return say(sk.studio_key("ctrl", "s") or "Saved.")
 
-        # ---- play videos on YouTube (songs on Spotify: the Spotify skill, above) ----
-        if on("play"):
-            m = re.match(r"^(?:play|put on) (.+?)(?: on youtube)?$", text)
-            if m and m.group(1) not in ("music",) and not text.startswith(("play test", "playtest")) \
-                    and not re.search(r"\bspotify\b", text):  # "... on spotify" without the skill: a suggestion
-                return say(a.youtube(m.group(1)))
-
-        # ---- media keys ----
-        if on("media"):
-            m = re.match(r"^(?:please )?(?:turn (?:the )?)?(volume up|volume down|louder|quieter|turn it up|turn it down|"
-                         r"unmute|mute|next song|next track|skip(?: this)?(?: song| track)?|previous song|previous track|"
-                         r"last song|pause|resume|unpause)\b", text)
-            if m:
-                word = m.group(1)
-                action = ("volume up" if word in ("volume up", "louder", "turn it up") else
-                          "volume down" if word in ("volume down", "quieter", "turn it down") else
-                          "next" if word.startswith(("next", "skip")) else
-                          "previous" if word.startswith(("previous", "last")) else
-                          "resume" if word == "unpause" else word)
-                return say(a.media(action))
-
-        # ---- searching ----
-        if on("search"):
-            m = re.match(r"^(?:search youtube for|youtube) (.+)$", text) or re.match(r"^search (?:for )?(.+) on youtube$", text)
-            if m:
-                return say(a.youtube(m.group(1)))
-            m = re.match(r"^(?:search|google|look up|search for|search google for) (.+)$", text)
-            if m:
-                return say(a.google(m.group(1)))
-
-        # ---- opening websites, and games in Roblox Studio (apps: the App opening skill, above) ----
-        if on("open"):
-            m = OPEN_WORDS.match(text)
-            if m:
-                target = m.group(1).strip()
+        # ---- "open <a game> in studio"; then, nothing opened it: a skill that would, or the brain ----
+        m = OPEN_WORDS.match(text)
+        if m:
+            target = m.group(1).strip()
+            if on("roblox"):
                 game = re.sub(r"^(?:my game|the game|game) |(?: in studio| in roblox studio)$", "", target).strip()
-                reply = sk.open_roblox_game(self.cfg, game) or a.open_website(target)
+                reply = sk.open_roblox_game(self.cfg, game)
                 if reply:
                     return say(reply)
-                tip = self.skillset.suggest(text, self.skill_catalog)
-                if tip:
-                    return say(f"I need the {tip} skill for that. Add it on the Skills page, then ask me again.")
-                if not self.brain.available():
-                    return say(f"I couldn't find {target} on this PC.")
+            tip = self.skillset.suggest(text, self.skill_catalog)
+            if tip:
+                return say(f"I need the {tip} skill for that. Add it on the Skills page, then ask me again.")
+            if not self.brain.available():
+                return say(f"I couldn't find {target} on this PC.")
 
         # ---- weather ----
         if on("weather") and re.search(r"^(?:what'?s|what is|how'?s|how is|tell me) (?:the )?(?:weather|temperature)\b|"
@@ -2034,11 +1978,7 @@ BUILTIN_GROUPS = [
     ("todos", "To-do list", ["add buy milk to my to-do list", "what's on my to-do list", "check off buy milk"]),
     ("timers", "Timers", ["set a timer for 10 minutes", "remind me in 5 minutes"]),
     ("reminders", "Reminders", ["remind me at 5 pm to stretch", "what are my reminders", "clear my reminders"]),
-    ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game"]),
-    ("play", "Play videos on YouTube", ["play lofi beats on youtube", "play cat videos on youtube"]),
-    ("media", "Media keys", ["volume up", "next song", "pause", "mute"]),
-    ("search", "Search", ["search for cheap headphones", "search youtube for roblox tutorials"]),
-    ("open", "Open websites", ["open youtube", "open github", "open my game obby in studio"]),
+    ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game", "open my game obby in studio"]),
     ("weather", "Weather", ["what's the weather", "will it rain tomorrow"]),
     ("time", "Time and date", ["what time is it", "what's the date"]),
     ("quiet", "Quiet mode", ["do not disturb for 2 hours", "quiet mode until 6 pm", "you can talk again"]),

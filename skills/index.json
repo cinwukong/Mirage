@@ -48,6 +48,59 @@
       ]
     },
     {
+      "id": "browser",
+      "name": "Browser",
+      "version": "1.0.0",
+      "min_mirage": "3.5.0",
+      "summary": "Searches the web, opens sites, plays YouTube, works your tabs, and pauses or skips what plays in the browser.",
+      "try": "search for cheap headphones",
+      "icon": "globe",
+      "names": [
+        "browser",
+        "youtube",
+        "google",
+        "chrome",
+        "brave",
+        "edge",
+        "firefox"
+      ],
+      "apps": [
+        "brave.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "opera.exe",
+        "vivaldi.exe"
+      ],
+      "always_tools": true,
+      "phrases": [
+        "search for <words>",
+        "open <site.com>",
+        "play <video> on youtube",
+        "new tab",
+        "go back",
+        "pause"
+      ],
+      "suggest_for": [
+        "^(?:search|google|look up)\\b",
+        "\\byoutube\\b",
+        "^(?:new|next|previous) tab$",
+        "\\.(?:com|org|net|se|io)\\b"
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "1d71bede7b87c2d87f7e661c9a5eec0a94b127205a3550e098f86497b3774581",
+          "size": 723
+        },
+        {
+          "path": "skill.py",
+          "sha256": "5a27853600fe9b3a5d6908ea31c5f30b7855d71899ceb9a315a411cd41f1f3dc",
+          "size": 8519
+        }
+      ]
+    },
+    {
       "id": "screen",
       "name": "Screen control",
       "version": "1.0.0",

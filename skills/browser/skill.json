@@ -1,0 +1,14 @@
+{
+  "id": "browser",
+  "name": "Browser",
+  "version": "1.0.0",
+  "min_mirage": "3.5.0",
+  "summary": "Searches the web, opens sites, plays YouTube, works your tabs, and pauses or skips what plays in the browser.",
+  "try": "search for cheap headphones",
+  "icon": "globe",
+  "names": ["browser", "youtube", "google", "chrome", "brave", "edge", "firefox"],
+  "apps": ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe"],
+  "always_tools": true,
+  "phrases": ["search for <words>", "open <site.com>", "play <video> on youtube", "new tab", "go back", "pause"],
+  "suggest_for": ["^(?:search|google|look up)\\b", "\\byoutube\\b", "^(?:new|next|previous) tab$", "\\.(?:com|org|net|se|io)\\b"]
+}
