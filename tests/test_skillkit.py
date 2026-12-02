@@ -244,6 +244,66 @@ class SkillSetTest(unittest.TestCase):
             for call in (lambda: s.keys("enter"), s.title, s.picture, lambda: s.look("what?")):
                 self.assertRaises(skillkit.AppGone, call)
 
+    def test_a_skill_can_ask_yes_or_no_out_loud(self):
+        h, _ = self.window_helpers()
+        self.env.confirm = lambda q: q == "Should I?"
+        self.assertTrue(h.confirm("Should I?"))
+        self.assertFalse(h.confirm("x" * 999))
+
+    def test_a_skill_gets_the_words_as_you_said_them(self):
+        add_skill(self.dir, "apps", """
+            class Skill:
+                def __init__(self, m):
+                    self.m = m
+                def claim(self, text):
+                    if text.startswith("write "):
+                        return 2, lambda: self.m.said(text[6:])
+                    if text == "ask":
+                        return 2, lambda: self.m.ask("What?", lambda t: self.m.said(t))
+        """)
+        s = self.skills()
+        self.assertEqual(s.handle("Write  Emma likes Åre"), "Emma likes Åre")
+        s.handle("ask")
+        self.assertEqual(s.handle("Dear Bob"), "Dear Bob")
+        self.assertEqual(s.said("something nobody said"), "something nobody said")
+
+    def test_the_old_skill_stops_before_the_new_one_starts(self):
+        add_skill(self.dir, "calendar", """
+            import json
+            from pathlib import Path
+            class Skill:
+                def __init__(self, m):
+                    self.m = m
+                    self.note("start")
+                def note(self, what):
+                    p = Path(self.m.data_dir) / "order.json"
+                    old = json.loads(p.read_text()) if p.exists() else []
+                    p.write_text(json.dumps(old + [what]))
+                def stop(self):
+                    self.note("stop")
+                def claim(self, text):
+                    return None
+        """)
+        s = self.skills()
+        one = s._now.helpers["calendar"].settings
+        one.set("n", 1)
+        s.load()
+        order = json.loads((self.dir / "_data" / "calendar" / "order.json").read_text())
+        self.assertEqual(order, ["start", "stop", "start"])
+        self.assertIs(s._now.helpers["calendar"].settings, one)  # the same settings, so nothing saved meanwhile is lost
+        shutil.rmtree(self.dir / "_data" / "calendar")  # removed with its data: added again, it starts from nothing
+        s.load()
+        self.assertIsNone(s._now.helpers["calendar"].settings.get("n"))
+
+    def test_a_skill_says_what_of_yours_it_keeps(self):
+        add_skill(self.dir, "calendar", CLAIMER.format(verb="remind", score=1, sid="calendar"), owns="your to-dos")
+        self.assertEqual(self.skills().info()[0]["owns"], "your to-dos")
+        off = skillkit.SkillSet(self.store, self.env, off=lambda: {"calendar"})  # switched off: still asked about on removal
+        off.load()
+        self.assertEqual(off.info()[0]["owns"], "your to-dos")
+        (self.dir / "calendar" / "skill.py").write_text("this is broken(", encoding="utf-8")  # or it can't start
+        self.assertEqual(self.skills().info()[0]["owns"], "your to-dos")
+
     def test_something_private_is_said_without_being_kept(self):
         h, _ = self.window_helpers()
         self.env.private = []

@@ -1,7 +1,7 @@
 {
   "id": "screen",
   "name": "Screen control",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "min_mirage": "3.4.0",
   "summary": "Sees your screen and uses your mouse and keyboard: windows, typing, screenshots, locking. A faint purple glow shows while it looks or acts.",
   "try": "snap Chrome to the left",

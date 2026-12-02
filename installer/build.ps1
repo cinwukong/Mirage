@@ -43,9 +43,13 @@ try {
     Step "Packages"
     & $python -I -m ensurepip --upgrade --default-pip; Check "ensurepip"
     & $python -I -m pip install --disable-pip-version-check --no-warn-script-location --upgrade pip; Check "Updating pip"
-    & $python -I -m pip install --disable-pip-version-check --no-warn-script-location -r (Join-Path $root "requirements.txt") sherpa-onnx numpy
+    & $python -I -m pip install --disable-pip-version-check --no-warn-script-location -r (Join-Path $root "requirements.txt")
     Check "Installing Mirage's packages"
     & $python -I -m pip list --disable-pip-version-check
+
+    Step "Tests"
+    Push-Location $root
+    try { & $python -I -B -W error -m unittest discover -s tests; Check "The tests" } finally { Pop-Location }
 
     Step "Mirage.exe"
     $v = @($ver.Split(".") | ForEach-Object { [int]$_ })

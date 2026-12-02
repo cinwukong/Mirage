@@ -240,11 +240,11 @@ class Memories:
 
     # ---- searching ----
     def search(self, query: str, limit=5) -> list:
-        """What matches the words best, from memories and the to-do list: [("Memory" or "To-do", text)]."""
+        """The memories that match the words best: [("Memory", text)]. (To-dos are the Calendar skill's since 3.7.)"""
         keys = _keys(query, drop_short=False)
         if not keys:
             return []
-        items = [("Memory", f["text"]) for f in self.facts(None)] + [("To-do", text) for i, text, d in self.todo_entries()]
+        items = [("Memory", f["text"]) for f in self.facts(None)]
         scored = []
         for source, text in items:
             hits = len(keys & _keys(text, drop_short=False))

@@ -21,7 +21,7 @@ these), always_tools (offer its tools to the brain every time), phrases (what it
 suggest_for (patterns of commands it would do, for suggestions), imports ({its setting: a Mirage setting in
 IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
 
-The helpers a skill gets (Helpers): say, say_private, alarm, ask, start, open_link, media, is_open, press_in, work_in
+The helpers a skill gets (Helpers): say, say_private, alarm, ask, confirm, said, start, open_link, media, is_open, press_in, work_in
 (a session in its own app's window), pc (only with "pc": true in skill.json), choose, log, settings, data_dir.
 """
 
@@ -140,11 +140,11 @@ class AppSession:
 
 class Helpers:
     """The fixed set of things a skill may do (GLOSSARY: helpers)."""
-    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=(), pc=False):
+    def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=(), pc=False, settings=None):
         self._s, self.id, self.data_dir = skills, sid, Path(data_dir)
         self._apps = {str(a).lower() for a in apps}  # the programs its skill.json says are its own
         self._pc = bool(pc)                           # its skill.json says "pc": true (Screen control)
-        self.settings = Settings(self.data_dir / "settings.json")
+        self.settings = settings or Settings(self.data_dir / "settings.json")
 
     def pc(self, action, **args):
         """The screen and windows, through Mirage's own safety-checked code (pc.py): only for a skill whose skill.json
@@ -178,6 +178,14 @@ class Helpers:
         on_answer(text) instead, which returns what to say. "Never mind" or a minute's silence drops the question."""
         self._s._pending = (self.id, on_answer, time.time() + QUESTION_TIME)
         return question
+
+    def confirm(self, question) -> bool:
+        """Ask something out loud and wait for a clear yes (said or typed). Anything else, or silence, is a no."""
+        return bool(self._s.env.confirm(" ".join(str(question).split())[:300]))
+
+    def said(self, words) -> str:
+        """Words from the current command with the capitals you used (claim gets everything in lower case)."""
+        return self._s.said(words)
 
     def start(self, target):
         """Start an app or game (see launch_target_ok). Raises ValueError for anything else."""
@@ -262,6 +270,8 @@ class SkillSet:
         self._now = _Loaded()
         self._pending = None  # (id, on_answer, until): a question a skill asked
         self._owners_path = Path(store.folder) / "owners.json"
+        self._said = ""       # the command as you said it
+        self._settings = {}   # id -> its Settings, the same ones through reloads
 
     @property
     def loaded(self) -> dict:
@@ -270,8 +280,10 @@ class SkillSet:
 
     # ---- loading ----
     def load(self):
-        """(Re)load every installed skill. One that fails is left out, with the reason in problems()."""
+        """(Re)load every installed skill. One that fails is left out, with the reason in problems(). The old ones are
+        stopped first: two copies of one skill would both ring its timers."""
         new, off = _Loaded(), set(self.off() or ())
+        self._stop(self._now)
         for sid, record in self.store.installed().items():
             if sid in off:
                 continue  # a switched-off skill's code doesn't run at all
@@ -283,7 +295,11 @@ class SkillSet:
                 spec = importlib.util.spec_from_file_location(f"mirage_skill_{sid}", folder / "skill.py")
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-                helpers = Helpers(self, sid, self.store.data_dir(sid), manifest.get("apps", []), manifest.get("pc") is True)
+                data = Path(self.store.data_dir(sid))
+                kept = self._settings.get(sid)
+                if kept is None or not kept.path.exists():  # (gone when the skill was removed with its data)
+                    kept = self._settings[sid] = Settings(data / "settings.json")
+                helpers = Helpers(self, sid, data, manifest.get("apps", []), manifest.get("pc") is True, kept)
                 # settings a skill takes over from Mirage's own (Spotify: your saved playlists), copied once
                 for key, core_key in (manifest.get("imports") or {}).items():
                     if core_key in IMPORTABLE and helpers.settings.get(key) is None and hasattr(self.env, "config"):
@@ -297,8 +313,7 @@ class SkillSet:
             except Exception as e:
                 new.problems[sid] = f"{type(e).__name__}: {e}"
                 self.env.log(f"Skill {sid} couldn't load: {e}")
-        old, self._now, self._pending = self._now, new, None
-        self._stop(old)
+        self._now, self._pending = new, None
 
     def unload(self):
         old, self._now, self._pending = self._now, _Loaded(), None
@@ -346,7 +361,8 @@ class SkillSet:
     def handle(self, text):
         """What to say for a command a skill owns ("" = done, nothing to say), or None when no skill owns it."""
         now = self._now
-        t = " ".join(str(text or "").lower().split())
+        self._said = " ".join(str(text or "").split())
+        t = self._said.lower()
         if self.waiting():
             sid, on_answer, _ = self._pending
             self._pending = None
@@ -379,6 +395,13 @@ class SkillSet:
             return self._safe(now, pick[1], pick[2])
         self._pending = ("", answer, time.time() + QUESTION_TIME)
         return f"Should {', '.join(names[:-1])} or {names[-1]} do that? I'll remember."
+
+    def said(self, words) -> str:
+        """words as they were in the current command, capitals and all; as given when they aren't in it."""
+        w = " ".join(str(words or "").split())
+        i = self._said.lower().find(w.lower()) if w else -1
+        got = self._said[i:i + len(w)] if i >= 0 else w
+        return got if got.lower() == w.lower() else w
 
     def _one_owner(self, now, t, claims):
         """GLOSSARY, owner: the app you named wins: a skill you named ("... on spotify"), else a skill that's sure
@@ -457,13 +480,21 @@ class SkillSet:
         now, off = self._now, set(self.off() or ())
         out = []
         for sid, record in self.store.installed().items():
-            m = now.skills.get(sid, (record, None))[0]
+            m = now.skills[sid][0] if sid in now.skills else self._manifest(sid, record)  # (off, or it couldn't start)
             out.append({"id": sid, "name": m.get("name", sid), "version": record.get("version", ""),
                         "summary": m.get("summary", ""), "try": m.get("try", ""), "icon": m.get("icon", "apps"),
+                        "owns": str(m.get("owns", "")),  # what of yours it keeps ("your to-dos"): asked about on removal
                         "on": sid not in off, "problem": now.problems.get(sid, ""),
                         "pages": m.get("pages", []), "phrases": m.get("phrases", []),
                         "settings": self._settings_view(now, sid)})
         return out
+
+    def _manifest(self, sid, record) -> dict:
+        try:
+            m = json.loads((Path(self.store.folder) / sid / "skill.json").read_text(encoding="utf-8"))
+            return dict(record, **m) if isinstance(m, dict) else record
+        except (OSError, ValueError):
+            return record
 
     def _settings_view(self, now, sid) -> list:
         """The simple settings a skill declares in skill.json, with their values: [{key, type, label, help, options,

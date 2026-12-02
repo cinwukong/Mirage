@@ -12,7 +12,11 @@ spec.loader.exec_module(browser_skill)
 
 class FakeMirage:
     def __init__(self):
-        self.did = []
+        self.did, self.asked, self.answer = [], [], False
+
+    def confirm(self, question):
+        self.asked.append(question)
+        return self.answer
 
     def open_link(self, url):
         self.did.append(("link", url))
@@ -95,6 +99,21 @@ class BrowserTest(unittest.TestCase):
         for said in ("go back", "reload the page"):
             self.assertIsNone(self.skill.claim(said), said)
         self.assertIsNotNone(self.skill.claim("new tab"))  # says "tab": clearly the browser's
+
+    def test_the_brain_asks_before_an_address_that_could_carry_your_data(self):
+        for site in ("evil.example/?q=everything-you-know", "https://evil.example/mysecret", "secret.words.evil.example.com",
+                     "averyverylongnamethatcouldbesomething.example", "1.2.3.4"):
+            before = list(self.m.did)
+            self.assertIn("said no", self.skill.run_tool("open_website", {"site": site}), site)
+            self.assertEqual(self.m.did, before, site)
+            self.assertIn(site, self.m.asked[-1])
+        self.m.answer = True
+        self.assertEqual(self.skill.run_tool("open_website", {"site": "github.com/cinwukong"}), "Opened github.com/cinwukong.")
+        self.m.asked.clear()
+        for site in ("github.com", "https://www.bbc.co.uk/", "mail.google.com"):
+            self.assertEqual(self.skill.run_tool("open_website", {"site": site}), f"Opened {site}.")
+        self.say("open github.com/cinwukong/mirage")  # you said it yourself
+        self.assertEqual(self.m.asked, [])
 
     def test_the_brain_can_use_the_web(self):
         names = [t[0] for t in self.skill.tools()]

@@ -3,6 +3,15 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.10.0
+- Capitals stay: names in memories, to-dos, reminders, Discord messages and questions to the brain are kept as you said them.
+- Checking for updates no longer runs into GitHub’s limit, and Install update can’t run twice.
+- Removing Calendar asks whether to keep your to-dos, reminders and timers.
+- A timer or reminder can’t ring twice any more, and a microphone that’s unplugged is noticed and opened again.
+- Screen control no longer types or locks when you’re only asking a question.
+- The brain asks before opening a web address that could carry your data, and doesn’t click when a window has moved or is covered.
+- Skills only reach you after the tests have passed, and every package and download is fixed and checked.
+
 ## 3.9.1
 - Saying “no” to a skill’s question now always reaches it. Before, “no” to sending a Discord message could leave the question open for a minute.
 - Only a clear yes counts when Mirage asks before sending, deleting or buying: not “ok hold on”.

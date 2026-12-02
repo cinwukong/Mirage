@@ -26,9 +26,14 @@ SWITCH = re.compile(r"(?:switch|swap|change|go back|jump|go|flip) (?:over |back 
                     r"restore|unminimi[sz]e) (.+)")  # ("bring up X" is App opening's)
 CLOSE_NAMED = re.compile(r"close (.+)")
 CLOSE_THIS = re.compile(r"close (?:this |the |that )?(window|app|program|tab)|close it")
+PLEASE = r"(?:(?:please|can you|could you|will you) )*"
+AFTER = r"(?: (?:please|now|for me))*"
 TYPE = re.compile(r"type (.+)")
-SCREENSHOT = re.compile(r".*\b(?:take|grab|save|make) (?:a )?screen ?shot\b.*|screen ?shot")
-LOCK = re.compile(r".*\block (?:the |my )?(?:computer|pc|screen)\b.*")
+NOT_TYPING = re.compile(r"type (?:\d+|one|two|[abo]|ab) (?:diabetes|diabetic|blood)\b.*|"  # a question about something
+                        r"type .+ (?:what is (?:that|it)|what'?s that|what does (?:that|it) mean)")
+SCREENSHOT = re.compile(PLEASE + r"(?:take|grab|save|make) (?:me )?(?:a |another )?screen ?shot"
+                        r"(?: of (?:this|that|the|my)(?: whole)?(?: (?:screen|window|page|app))?)?" + AFTER + "|screen ?shot")
+LOCK = re.compile(PLEASE + r"lock (?:the |my |this )?(?:computer|pc|screen|laptop)" + AFTER)
 LOOK = re.compile(r".*(?:\b(?:what'?s|what is) on (?:my|the) screen\b|\blook at (?:my|the|this) screen\b|"
                   r"\bwhat am i looking at\b|\b(?:read|check|see) (?:my|the) screen\b).*")
 
@@ -55,7 +60,7 @@ class Skill:
             tab = (m.group(1) or "") == "tab"
             return 2, lambda: self.m.pc("close", tab=tab)
         m = TYPE.fullmatch(text)
-        if m:
+        if m and not NOT_TYPING.fullmatch(text):
             words = m.group(1)
             return 2, lambda: self.m.pc("type", text=words)
         return self._windows(text)

@@ -1,9 +1,53 @@
-vosk
-sounddevice
-pyttsx3
-pyautogui
-anthropic
-pywebview
-pystray
-pillow
-comtypes; sys_platform == "win32"
+# Mirage's packages, and everything they need, each fixed to the version Mirage is tested with. Moving to newer ones is
+# a deliberate change here. (Claude Code's package is installed separately, when you choose it.)
+annotated-types==0.8.0
+anthropic==2.14.0
+anyio==4.16.0
+bottle==0.13.4
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+clr-loader==0.3.1; sys_platform == "win32"
+colorama==0.4.6; sys_platform == "win32"
+comtypes==1.5.0; sys_platform == "win32"
+docstring-parser==0.18.0
+h11==0.16.0
+httpcore2==2.16.2
+httpx2==2.16.2
+idna==3.20
+jiter==0.19.0
+mouseinfo==0.1.3
+numpy==2.5.5
+opentelemetry-api==1.45.2
+pillow==13.0.0
+proxy-tools==0.1.0
+pyautogui==0.9.54
+pycparser==3.12
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygetwindow==0.0.9
+pymsgbox==2.0.1
+pyperclip==1.11.0
+pypiwin32==223; sys_platform == "win32"
+pyrect==0.2.0
+pyscreeze==1.0.1
+pystray==0.19.5
+pythonnet==3.2.1; sys_platform == "win32"
+pyttsx3==2.99
+pytweening==1.2.0
+pywebview==6.2.1
+pywin32==312; sys_platform == "win32"
+requests==2.34.2
+sherpa-onnx==2.0.3
+sherpa-onnx-core==2.0.3
+six==1.17.0
+sniffio==1.3.1
+sounddevice==0.5.6
+srt==3.5.3
+tqdm==4.70.1
+truststore==0.10.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+urllib3==2.8.0
+vosk==0.3.45
+websockets==17.4

@@ -50,8 +50,8 @@
     {
       "id": "browser",
       "name": "Browser",
-      "version": "1.0.0",
-      "min_mirage": "3.5.0",
+      "version": "1.1.0",
+      "min_mirage": "3.10.0",
       "summary": "Searches the web, opens sites, plays YouTube, works your tabs, and pauses or skips what plays in the browser.",
       "try": "search for cheap headphones",
       "icon": "globe",
@@ -90,20 +90,20 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "1d71bede7b87c2d87f7e661c9a5eec0a94b127205a3550e098f86497b3774581",
-          "size": 723
+          "sha256": "2bba6d415c262f24d530d9a291b526afea1a61ce6c1f86919955a3363ee52ef0",
+          "size": 724
         },
         {
           "path": "skill.py",
-          "sha256": "5a27853600fe9b3a5d6908ea31c5f30b7855d71899ceb9a315a411cd41f1f3dc",
-          "size": 8519
+          "sha256": "3d1bc544d5eef6b3144aba8495bcebd924f3164dbfd5eba7ad8d31480bea3d99",
+          "size": 9044
         }
       ]
     },
     {
       "id": "calendar",
       "name": "Calendar",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "min_mirage": "3.7.0",
       "summary": "Timers (named, listed, cancelled, kept through a restart), reminders at a time or on a weekday like “friday at 3”, and your to-do list.",
       "try": "remind me friday at 3 to call mom",
@@ -125,6 +125,7 @@
         "\\breminders?\\b",
         "\\bto ?-?do\\b"
       ],
+      "owns": "your to-dos, reminders and timers",
       "imports": {
         "old_todos": "todos",
         "old_reminders": "reminders"
@@ -142,20 +143,20 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "783f3be0a8a35faebc62c9b2bc2905c65eb05ab395da9d72a1186eb24c70bb31",
-          "size": 850
+          "sha256": "7e8b7b60155a0c176fe8a57d7ae455fdb12ad2f94bf8be4a7143ea141c29f441",
+          "size": 897
         },
         {
           "path": "skill.py",
-          "sha256": "fe4eb6ddfdcd2466306824e63cac7adb6747e8702ce347fd5f2147cea3b92e50",
-          "size": 28194
+          "sha256": "54faf9783a292bc067feae72fee81359281c7bdc08fdcb332af52f6dcc6abd3a",
+          "size": 28723
         }
       ]
     },
     {
       "id": "discord",
       "name": "Discord",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "min_mirage": "3.8.0",
       "summary": "Opens DMs and channels, writes messages (it always asks out loud before sending), reads a DM when you ask, mutes, deafens and joins voice channels. Uses Discord's own shortcuts on your screen, never your account behind it.",
       "try": "open my dms with … on discord",
@@ -186,20 +187,20 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "2788932cc3a9d25de793b343b87f4ca8282691a487f91fa5c422070a6a27c069",
+          "sha256": "b10621a8052e3be10395e1a3e4c2122ca441528e85544c000a2d322694828b57",
           "size": 864
         },
         {
           "path": "skill.py",
-          "sha256": "7533eb95d40b39eabe00cdd6d00a1aec6782449057cffac24f6001de5ec7a4ee",
-          "size": 13707
+          "sha256": "e7de8fd73c2cff682cf35bd85c0069a4f37067bcd648904585f28d18fd91fbca",
+          "size": 13913
         }
       ]
     },
     {
       "id": "screen",
       "name": "Screen control",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "min_mirage": "3.4.0",
       "summary": "Sees your screen and uses your mouse and keyboard: windows, typing, screenshots, locking. A faint purple glow shows while it looks or acts.",
       "try": "snap Chrome to the left",
@@ -222,13 +223,13 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "7b7efddfc2e87d28594b43fe0031c7a31e45da717e6641ce3cbf0c9b3583863d",
+          "sha256": "0cc7b33a74e5c5bcd4849606a562055e3775fb25b1eb3ca0aaf8044454d7002c",
           "size": 682
         },
         {
           "path": "skill.py",
-          "sha256": "e83f8de5dc65d23cdc26ab67038b8f13ea20354ffe133eaec0f73cf097d3a245",
-          "size": 5210
+          "sha256": "52bd4b0a6017fdaff4f3a43437ede65bddc5187b38871f72198e0f275669536e",
+          "size": 5713
         }
       ]
     },

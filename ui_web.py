@@ -101,6 +101,7 @@ class Bridge:
     def __init__(self, app):
         self._app = app
         self._phrase_lock = threading.Lock()  # one "Say it" at a time
+        self._update_lock = threading.Lock()  # one update at a time
 
     # ---- state ----
     def get_state(self):
@@ -471,14 +472,16 @@ class Bridge:
         return {"message": f"{rec.get('name')} added." + (f" Try: “mirage, {tip}”." if tip else ""),
                 "installed": e.skillset.info(), "catalog": e.skill_catalog}
 
-    def skill_remove(self, sid):
+    def skill_remove(self, sid, keep_data=False):
         import skillstore
         e, sid = self._app.engine, str(sid)
         try:
-            e.skill_store.remove(sid)
+            e.skill_store.remove(sid, keep_data=True)
+            e.skillset.load()  # stops it, so it can't write its data back
+            if not keep_data:
+                e.skill_store.remove(sid)
         except (skillstore.BadSkill, OSError) as ex:
             return {"error": f"It couldn't be removed: {ex}", "installed": e.skillset.info()}
-        e.skillset.load()
         e.update_config({"skills_off": [x for x in e.cfg.get("skills_off") or [] if x != sid]})
         return {"installed": e.skillset.info()}
 
@@ -611,6 +614,8 @@ class Bridge:
 
     def install_update(self):
         a = self._app
+        if not self._update_lock.acquire(blocking=False):
+            return  # it's already being installed
 
         def work():
             import updater
@@ -623,6 +628,8 @@ class Bridge:
             except Exception as e:
                 M.log(f"Update failed: {e}")
                 a.push("progress", ["updState", f"Update failed: {e}", "bad"])
+            finally:
+                self._update_lock.release()
         threading.Thread(target=work, daemon=True).start()
 
     def setup_name(self, name):

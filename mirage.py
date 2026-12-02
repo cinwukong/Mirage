@@ -35,9 +35,11 @@ DATA_DIR = paths.DATA                   # your settings and downloads (%LOCALAPP
 CONFIG_PATH = DATA_DIR / "config.json"
 MODEL_DIR = DATA_DIR / "model"
 MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+MODEL_SIZE, MODEL_SHA256 = 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
 LOG_PATH = DATA_DIR / "mirage.log"
 SYSTEM = platform.system()  # "Windows", "Darwin", "Linux"
 SAMPLE_RATE = 16000
+MIC_SILENCE = 5.0  # seconds without any sound data (a quiet room still sends some): the microphone is gone
 INSTANCE_PORT = 47613
 # Updates: see updater.py (published GitHub releases only, installed with a way back).
 
@@ -285,7 +287,15 @@ def load_config() -> dict:
     return cfg
 
 
+_save_lock = threading.Lock()  # settings are saved from several threads
+
+
 def save_config(cfg: dict) -> None:
+    with _save_lock:
+        _save_config(cfg)
+
+
+def _save_config(cfg: dict) -> None:
     global _unread
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if _unread:  # these settings were never read: keep them (while that fails, nothing is saved over them either)
@@ -294,8 +304,14 @@ def save_config(cfg: dict) -> None:
             shutil.copyfile(CONFIG_PATH, _put_aside())
         _unread = False
     tmp = CONFIG_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    os.replace(tmp, CONFIG_PATH)
+    tmp.write_text(json.dumps(dict(cfg), indent=2), encoding="utf-8")
+    for attempt in range(10):
+        try:
+            return os.replace(tmp, CONFIG_PATH)
+        except PermissionError:  # another program (a virus scanner, a backup) has it open for a moment
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 # --------------------------------------------------------------------------- #
@@ -350,18 +366,24 @@ def resolve_input_device(name):
 
 
 def ensure_model(progress=lambda msg: None):
+    """The basic recognizer's model, in the data folder: downloaded once, and checked like every other download."""
     if MODEL_DIR.exists() and any(MODEL_DIR.iterdir()):
         return
-    import urllib.request
-    zip_path = BASE_DIR / "model.zip"
+    import shutil
+    import download
+    zip_path, new = DATA_DIR / "model.zip", DATA_DIR / "model.new"
     progress("Downloading speech model (one time, about 40 MB)…")
     log("Downloading speech model...")
-    urllib.request.urlretrieve(MODEL_URL, zip_path)
+    download.fetch(MODEL_URL, zip_path, progress, "the basic hearing", MODEL_SIZE, MODEL_SHA256)
     progress("Unpacking speech model…")
+    shutil.rmtree(new, ignore_errors=True)  # left over from a try that failed
     with zipfile.ZipFile(zip_path) as z:
-        z.extractall(BASE_DIR)
         top = z.namelist()[0].split("/")[0]
-    (BASE_DIR / top).rename(MODEL_DIR)
+        z.extractall(new)
+    if MODEL_DIR.exists():
+        MODEL_DIR.rmdir()  # empty (checked above)
+    (new / top).rename(MODEL_DIR)
+    shutil.rmtree(new, ignore_errors=True)
     zip_path.unlink()
     log("Speech model ready.")
 
@@ -510,6 +532,12 @@ def strip_echo(heard: str, said: str) -> str:
         if g > best and echo_score(end, said) >= 0.75:
             best, cut = g, k
     return " ".join(words[:cut])
+
+
+def as_said(original: str, m, group=1) -> str:
+    """The words a pattern found in the lower-case text, with the capitals you used."""
+    a, b = m.span(group)
+    return original[a:b] if original[a:b].lower() == m.group(group) else m.group(group)
 
 
 def word_list(text: str) -> list:
@@ -859,9 +887,10 @@ OPEN_WORDS = re.compile(r"^(?:open|launch|start|go to) (.+)$")  # "open discord"
 
 
 def skills_url(cfg) -> str:
-    """Where the catalog and the skills' files are: the skills/ folder of the Mirage repo (docs/adr/0001)."""
+    """Where the catalog and the skills' files are: the skills/ folder on the repo's skills-live branch, which the build
+    updates from main once the tests have passed (docs/adr/0001)."""
     import updater
-    return f"https://raw.githubusercontent.com/{updater.repo(cfg)}/main/skills/"
+    return f"https://raw.githubusercontent.com/{updater.repo(cfg)}/skills-live/skills/"
 
 
 class AppWindow:
@@ -976,6 +1005,9 @@ class SkillEnv:
 
     def say_private(self, text):
         self.e.voice.say(text, private=True)
+
+    def confirm(self, question):
+        return self.e.confirm(question)
 
     def _windows(self, exe):
         pc = self.e.pc
@@ -1619,6 +1651,12 @@ class Engine:
                 self.set_status("error", f"Microphone problem: {e}")
                 self._restart_audio.wait(5)
 
+    @staticmethod
+    def _mic_alive(got_at):
+        """Raises when the microphone sends nothing any more (unplugged): the audio loop then opens it again."""
+        if time.time() - got_at > MIC_SILENCE:
+            raise RuntimeError("the microphone stopped sending sound")
+
     def _feed_taps(self, samples):
         for tap in list(self._taps):
             tap.extend(samples)
@@ -1647,11 +1685,13 @@ class Engine:
         stop = threading.Event()
         threading.Thread(target=self._ears, args=(pieces, stop), daemon=True, name="mirage-ears").start()
         talk_from, next_check, over = None, 0.0, False
+        got_at = time.time()
         try:
             while self.running and not self._restart_audio.is_set():
                 try:
                     got_at, data = audio_q.get(timeout=0.5)
                 except queue.Empty:
+                    self._mic_alive(got_at)
                     continue
                 if self.mic_muted:
                     self.emit("level", 0.0)
@@ -1817,10 +1857,12 @@ class Engine:
     def _listen(self, rec, audio_q):
         timeout = lambda: float(self.cfg.get("command_timeout_seconds", 6))
         utter = bytearray()
+        got_at = time.time()
         while self.running and not self._restart_audio.is_set():
             try:
-                _, data = audio_q.get(timeout=0.5)
+                got_at, data = audio_q.get(timeout=0.5)
             except queue.Empty:
+                Engine._mic_alive(got_at)
                 continue
             if self.mic_muted:
                 self.emit("level", 0.0)
@@ -1899,9 +1941,10 @@ class Engine:
 
     # ---- command router ----
     def handle(self, text: str):
-        text = text.lower().strip().rstrip(".!?")
-        log(f"YOU: {text}")
-        self.emit("heard", text)
+        original = text.strip().rstrip(".!?")  # as you said it; commands are matched in lower case
+        text = original.lower()
+        log(f"YOU: {original}")
+        self.emit("heard", original)
         a, say = self.actions, self.voice.say
         sk, mem = self.skills, self.memory
         off = set(self.cfg.get("builtins_off") or [])
@@ -1918,7 +1961,7 @@ class Engine:
             if cancel:
                 self.skillset.forget_question()
                 return
-            return say(self.skillset.handle(text))
+            return say(self.skillset.handle(original))
 
         # ---- your own voice commands come first, so they win over anything built in ----
         cmd = shortcuts.find(self.cfg.get("voice_commands"), text)
@@ -1979,7 +2022,7 @@ class Engine:
         if on("memory"):
             m = re.match(r"^(?:please )?(?:remember|don'?t forget|note) (?:that )?(.+)$", text)
             if m and not text.startswith("remember to remind"):
-                if not mem.remember(m.group(1)):
+                if not mem.remember(as_said(original, m)):
                     return say("I don't keep passwords, codes or card numbers. Keep those somewhere safe instead.")
                 return say("Got it. I'll remember that.")
             m = re.match(r"^forget (?:that |about )?(.+)$", text)
@@ -2005,7 +2048,7 @@ class Engine:
                 if not rows:
                     return say(f"We didn't talk {when}." if when not in ("today", "earlier") else "We haven't talked yet today.")
                 if self.brain.available():
-                    return say(self.brain.ask(f"{text}\n\n(Our conversations {when}, for you to summarise briefly:\n"
+                    return say(self.brain.ask(f"{original}\n\n(Our conversations {when}, for you to summarise briefly:\n"
                                               f"{self.recall.chats_text(list(reversed(rows)))})"))
                 return say("You asked me: " + "; ".join(r["you"] for r in list(reversed(rows))[:5]) + ".")
             m = re.match(r"^(?:what do you (?:remember|know) about|what did i (?:say|tell you) about|"
@@ -2013,7 +2056,7 @@ class Engine:
                          r"find (?:in )?my notes(?: about)?|check my notes (?:for|about)) (.+)$", text)
             if m:
                 if self.brain.available():
-                    return say(self.brain.ask(text))
+                    return say(self.brain.ask(original))
                 hits = mem.search(m.group(1), 3)
                 if not hits:
                     return say(f"I don't remember anything about {m.group(1)}.")
@@ -2021,7 +2064,7 @@ class Engine:
                 return say("Here's what I have: " + ". ".join(p.rstrip(".") for p in parts)[:320] + ".")
 
         # ---- skills: the one that owns this command carries it out (GLOSSARY: owner) ----
-        reply = self.skillset.handle(text)
+        reply = self.skillset.handle(original)
         if reply is not None:
             return say(reply)
 
@@ -2049,7 +2092,7 @@ class Engine:
         tip = self.skillset.suggest(text, self.skill_catalog)
         if tip and not self.brain.available():  # (a brain is told about missing skills and suggests them itself)
             return say(f"The {tip} skill can do that. Add it on the Skills page.")
-        say(self.brain.ask(text))
+        say(self.brain.ask(original))
 
 
 # Built-in command groups, shown on the Shortcuts page where each can be turned off

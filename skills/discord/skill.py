@@ -204,8 +204,13 @@ class Skill:
         return self._in_discord(work)
 
     # ---- writing: asked about out loud, every time ----
-    def message(self, who, words):
+    def _said(self, words):
+        """words with the capitals you used (Mirage 3.10 and newer know them)."""
         words = " ".join(str(words).split())
+        return self.m.said(words) if hasattr(self.m, "said") else words
+
+    def message(self, who, words):
+        words = self._said(words)
         if NOT_SENDABLE.search(words) or not words or len(words) > 400:
             return "I can't send mentions, channels, emoji codes or commands, or long messages. Type that one yourself."
 
@@ -236,7 +241,7 @@ class Skill:
         return self._in_discord(work)
 
     def type_only(self, words):
-        words = " ".join(str(words).split())
+        words = self._said(words)
         if NOT_SENDABLE.search(words) or not words or len(words) > 400:
             return "I can't type mentions, channels, emoji codes or commands, or long messages. Type that one yourself."
 

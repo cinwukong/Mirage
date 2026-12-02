@@ -22,7 +22,7 @@ A skill that has been added to this PC. It can be switched on or off without rem
 _Avoid_: enabled skill (on/off is a separate fact)
 
 **Built-in**:
-A group of commands Mirage still has inside itself until a skill takes it over (timers, media keys…).
+A group of commands Mirage still has inside itself until a skill takes it over. Since 3.9 only the core is left.
 _Avoid_: default skill, core skill
 
 **Core**:

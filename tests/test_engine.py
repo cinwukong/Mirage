@@ -108,6 +108,72 @@ class Forgetting(unittest.TestCase):
         self.assertEqual(self.forget("it"), "I couldn't find that in my memory.")
 
 
+class DeadMicrophone(unittest.TestCase):
+    def test_a_microphone_that_stops_sending_sound_is_noticed(self):
+        """Unplugged, it sends nothing at all; a quiet room still sends silence."""
+        real, mirage.MIC_SILENCE = mirage.MIC_SILENCE, 0.2
+        try:
+            with self.assertRaisesRegex(RuntimeError, "stopped sending sound"):
+                mirage.Engine._listen(NS(running=True, _restart_audio=threading.Event(), cfg={}, mic_muted=False), None,
+                                      queue.Queue())
+        finally:
+            mirage.MIC_SILENCE = real
+
+
+class Capitals(unittest.TestCase):
+    def test_the_words_as_you_said_them(self):
+        m = mirage.re.match(r"^remember that (.+)$", "remember that my sister emma likes åre")
+        self.assertEqual(mirage.as_said("Remember that my sister Emma likes Åre", m), "my sister Emma likes Åre")
+        self.assertEqual(mirage.as_said("something else", m), "my sister emma likes åre")  # can't be lined up
+
+    def test_hearing_keeps_capitals(self):
+        import speech
+        self.assertEqual(speech.strip_wake("Mirage, remember that Emma likes Åre."), (True, "remember that Emma likes Åre"))
+        self.assertEqual(speech.strip_wake("Open Discord at 5 P.M."), (False, "Open Discord at 5 pm"))
+
+
+class OldHearing(unittest.TestCase):
+    """The basic recognizer, used until Mirage's own ears are installed."""
+    def setUp(self):
+        import download
+        import zipfile
+        self.dir, self.download = Path(tempfile.mkdtemp()), download
+        self.zip = self.dir / "server.zip"
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("vosk-model/am/final.mdl", "x")
+        self.real = (mirage.MODEL_DIR, mirage.DATA_DIR, download.fetch)
+        mirage.DATA_DIR, mirage.MODEL_DIR = self.dir / "data", self.dir / "data" / "model"
+        self.asked = []
+
+        def fetch(url, dest, progress=None, label="", size=None, sha256=None):
+            self.asked.append((url, size, sha256))
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.zip, dest)
+        download.fetch = fetch
+        import urllib.request
+        self.real_get, urllib.request.urlretrieve = urllib.request.urlretrieve, None  # never the real network
+
+    def tearDown(self):
+        import urllib.request
+        urllib.request.urlretrieve = self.real_get
+        mirage.MODEL_DIR, mirage.DATA_DIR, self.download.fetch = self.real
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_its_checked_and_unpacked_in_the_data_folder(self):
+        mirage.ensure_model()
+        self.assertTrue((mirage.MODEL_DIR / "am" / "final.mdl").exists())
+        self.assertEqual(self.asked, [(mirage.MODEL_URL, 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498")])
+        self.assertEqual([p.name for p in mirage.DATA_DIR.iterdir()], ["model"])  # nothing left over
+        mirage.ensure_model()
+        self.assertEqual(len(self.asked), 1)
+
+    def test_leftovers_from_a_failed_try_dont_matter(self):
+        (mirage.DATA_DIR / "model.new" / "junk").mkdir(parents=True)
+        mirage.MODEL_DIR.mkdir()
+        mirage.ensure_model()
+        self.assertTrue((mirage.MODEL_DIR / "am" / "final.mdl").exists())
+
+
 class PrivateWords(unittest.TestCase):
     def voice(self):
         v = mirage.Voice.__new__(mirage.Voice)
@@ -212,6 +278,23 @@ class SettingsFile(unittest.TestCase):
             self.assertTrue(mirage.load_config()["wake_words"])
         finally:
             mirage.save_config = real
+
+    def test_settings_saved_from_several_places_at_once(self):
+        cfg, wrong = {"n": 0}, []
+
+        def save():
+            for i in range(40):
+                cfg[f"k{i}{threading.get_ident()}"] = i  # others change it meanwhile
+                try:
+                    mirage.save_config(cfg)
+                except Exception as e:
+                    wrong.append(repr(e))
+        threads = [threading.Thread(target=save) for _ in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(wrong, [])
+        self.assertEqual(json.loads(mirage.CONFIG_PATH.read_text(encoding="utf-8")), cfg)
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
 
     def test_a_new_install_and_a_healthy_file(self):
         self.assertFalse(mirage.load_config()["setup_done"])

@@ -62,6 +62,19 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(self.last(), ("type", {"text": "hello everyone"}))
         self.assertIsNone(self.skill.claim("write a poem about cats"))  # that's for the brain
 
+    def test_questions_arent_commands(self):
+        for said in ("type 2 diabetes what is that", "type two diabetes", "type o blood", "what is type 2 diabetes",
+                     "how do i lock my screen rotation", "can you explain how to take a screenshot on mac",
+                     "who invented the screenshot", "does it lock the computer by itself"):
+            self.assertIsNone(self.skill.claim(said), said)
+        for said, what in (("please take a screenshot", "screenshot"), ("screenshot", "screenshot"),
+                           ("can you take a screenshot of this window", "screenshot"), ("lock my pc please", "lock"),
+                           ("can you lock the screen", "lock")):
+            self.say(said)
+            self.assertEqual(self.last()[0], what, said)
+        self.say("type i want 2 apples")
+        self.assertEqual(self.last(), ("type", {"text": "i want 2 apples"}))
+
     def test_screenshot_lock_and_close(self):
         self.say("take a screenshot")
         self.assertEqual(self.last(), ("screenshot", {}))

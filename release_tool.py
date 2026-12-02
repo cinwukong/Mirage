@@ -11,7 +11,7 @@ Making the update files for a Mirage release (see updater.py). Needs only Python
 
   python release_tool.py skills
       Rewrites skills/index.json (the catalog) from the skills/ folder: each skill's skill.json plus every file's
-      size and SHA-256. Run it after changing a skill, then push: installed copies of Mirage see it straight away.
+      size and SHA-256. Run it after changing a skill, then push: installed copies see it once the build has passed.
 """
 
 import hashlib

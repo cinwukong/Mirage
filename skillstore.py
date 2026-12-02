@@ -162,9 +162,10 @@ class Store:
                     pass
         return record
 
-    def remove(self, skill_id: str):
-        """Remove a skill and its settings."""
+    def remove(self, skill_id: str, keep_data=False):
+        """Remove a skill, and what it kept (settings, to-dos...) unless keep_data: then it's there when it's added again."""
         if not ID.fullmatch(skill_id or ""):
             raise BadSkill("That isn't a skill's name.")
         shutil.rmtree(self.folder / skill_id, ignore_errors=True)
-        shutil.rmtree(self.folder / "_data" / skill_id, ignore_errors=True)
+        if not keep_data:
+            shutil.rmtree(self.folder / "_data" / skill_id, ignore_errors=True)

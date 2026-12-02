@@ -438,8 +438,16 @@ function skillCard(sk) {
     open ? h("div", { class: "skill-more", id: moreId },
       ...(sk.settings || []).map(st => skillSettingRow(sk, st)),
       ...(sk.pages || []).map(pg => h("div", { class: "line-row" }, h("b", {}, pg.title), btn("Open", () => openSkillPage(sk.id, pg.id, pg.title)))),
-      h("div", { class: "line-row" }, h("span"),
-        sureBtn("Remove skill", "Click again to remove", () => api().skill_remove(sk.id).then(r => { afterSkills(r); toast(sk.name + " removed."); })))) : null);
+      ...removeRows(sk)) : null);
+}
+/* a skill that keeps something of yours (Calendar: to-dos, reminders, timers) says so, and can leave it for next time */
+function removeRows(sk) {
+  const remove = keep => api().skill_remove(sk.id, keep).then(r => { afterSkills(r); if (!r.error) toast(sk.name + " removed."); });
+  if (!sk.owns) return [h("div", { class: "line-row" }, h("span"), sureBtn("Remove skill", "Click again to remove", () => remove(false)))];
+  return [h("p", { class: "note-line" }, sk.name + " keeps " + sk.owns + ". Keep them for if you add it again, or delete them too."),
+    h("div", { class: "line-row" }, h("span"), h("div", { class: "head-actions" },
+      sureBtn("Remove, keep my data", "Click again to remove", () => remove(true)),
+      sureBtn("Remove and delete my data", "Click again to delete", () => remove(false))))];
 }
 function catalogCard(c) {
   return h("article", { class: "card skill addable" },

@@ -339,6 +339,12 @@ def _rect(h):
     return r
 
 
+def place_of(w) -> tuple:
+    """Where a window is on the screen: (left, top, right, bottom)."""
+    r = _rect(w.hwnd)
+    return r.left, r.top, r.right, r.bottom
+
+
 def _monitors():
     mons = []
 
@@ -648,7 +654,8 @@ def _need_comtypes():
     import importlib
     import subprocess
     import paths
-    subprocess.run(paths.pip("install", "--disable-pip-version-check", "comtypes"), capture_output=True,
+    subprocess.run(paths.pip("install", "--disable-pip-version-check", "-c", str(paths.APP_DIR / "requirements.txt"),
+                             "comtypes"), capture_output=True,
                    creationflags=paths.NO_WINDOW)
     importlib.invalidate_caches()
     try:
@@ -824,6 +831,7 @@ class Hands:
         self._typed_ok = (None, 0.0)  # (window, when) the user last said yes to typing into a command window
         self._blind_ok = set()   # windows where the user said yes to clicking what can't be read, in this task
         self.seen = None         # the window the last list/look was of
+        self.seen_place = None   # and where it was
         self.items = []          # its numbered controls
         self.shot = None         # (screen rect, image size, scale) of the last screenshot
 
@@ -888,7 +896,7 @@ class Hands:
         """Ask the user, then put the keyboard back on the window it was on (answering by typing to Mirage moves it)."""
         h = user32.GetForegroundWindow() if WINDOWS else None
         ok = self.confirm(question)
-        if ok and h and user32.GetForegroundWindow() != h:
+        if h and user32.GetForegroundWindow() != h:  # also after a no: what comes next must not land in Mirage's window
             try:
                 focus(Win(h))
             except Exception:
@@ -903,10 +911,13 @@ class Hands:
             raise RuntimeError("There's no window open.")
         return w
 
+    def remember_place(self, w):
+        self.seen, self.seen_place = w, place_of(w)
+
     def list_controls(self) -> str:
         with _DpiAware():
             w = self._target_window()
-            self.seen = w
+            self.remember_place(w)
             try:
                 self.items = controls(w)
             except Exception as e:
@@ -926,7 +937,7 @@ class Hands:
         """(text, JPEG base64): the active window's screen with its controls numbered."""
         with _DpiAware():
             w = self._target_window()
-            self.seen = w
+            self.remember_place(w)
             try:
                 self.items = controls(w)
             except Exception as e:
@@ -967,16 +978,33 @@ class Hands:
             x, y, c = self._point(target)
             name, kind = (c.name, c.kind) if c else thing_at(x, y)
             if name and RISKY.search(name):
-                if not self.confirm(f"Should I click {name[:60]}?"):
+                if not self._ask(f"Should I click {name[:60]}?"):
                     return f"The user said no, so I didn't click {name[:60]}."
-                self._last_pos = cursor()
             elif not c and not self._readable(name, kind, x, y) and not self._blind_click_ok(x, y):
                 return "The user said no to clicking something Mirage can't read, so I didn't."
+            self._still_there(x, y, c)
             self._check()
             click_at(x, y, "right" if "right" in how else "left", "double" in how)
             self._settle()
         what = f"{c.kind} \"{c.name[:50]}\"" if c else f"the spot at {target}" + (f" ({name[:40]})" if name else "")
         return f"Clicked {what}. Check the result before saying it's done."
+
+    def _still_there(self, x, y, listed):
+        """Right before a click: the window is where it was when it was looked at, and nothing is on top of it at that
+        spot (answering a question can bring Mirage's own window up). Raises ValueError otherwise."""
+        if self.seen is None:
+            return
+        if listed and place_of(self.seen) != self.seen_place:
+            raise ValueError("That window moved since you looked, so nothing was clicked. Use list_controls again.")
+
+        def right():
+            w = window_at(x, y)
+            return w is None or (w.pid == self.seen.pid if listed else w.pid != os.getpid())
+        if not right():
+            focus(self.seen)
+            time.sleep(0.2)
+            if not right():
+                raise ValueError("Another window is in the way, so nothing was clicked. Use list_controls again.")
 
     @staticmethod
     def _readable(name, kind, x, y) -> bool:
@@ -1016,9 +1044,8 @@ class Hands:
             elif "\n" in text:
                 w = current()
                 if w and MESSAGING.search(f"{w.exe} {w.title}") and kind not in NAVIGATION:
-                    if not self.confirm("Should I send that message?"):
+                    if not self._ask("Should I send that message?"):
                         text = text.replace("\n", " ")
-                    self._last_pos = cursor()
             type_unicode(text, stop=self.stopped)
             self._settle()
         return f"Typed into {kind or 'the focused place'} \"{name[:40]}\"." if name else "Typed it."
@@ -1043,13 +1070,11 @@ class Hands:
                 chat = w and "enter" in c and MESSAGING.search(f"{w.exe} {w.title}") and kind not in NAVIGATION
                 if chat or (name and RISKY.search(name) and kind in ("button", "split button", "link", "menu item")):
                     question = f"Should I press Enter to send it in {w.app}?" if chat else f"Should I press {name[:50]}?"
-                    if not self.confirm(question):
+                    if not self._ask(question):
                         return "The user said no, so I didn't."
-                    self._last_pos = cursor()
             if c in ("shift+delete", "shift+del"):
-                if not self.confirm("Should I delete that permanently?"):
+                if not self._ask("Should I delete that permanently?"):
                     return "The user said no."
-                self._last_pos = cursor()
             if VK_ESCAPE in codes:
                 self._own_keys_until = time.time() + 0.5
             self._check()

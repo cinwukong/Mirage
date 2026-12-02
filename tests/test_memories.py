@@ -175,7 +175,7 @@ class Todos(unittest.TestCase):
     def test_search_finds_memories_and_todos(self):
         self.m.remember("my dog is called Bruno")
         self.m.add_todo("take Bruno to the vet")
-        self.assertEqual(sorted(src for src, text in self.m.search("bruno")), ["Memory", "To-do"])
+        self.assertEqual([src for src, text in self.m.search("bruno")], ["Memory"])  # to-dos are the Calendar skill's
 
 
 class ImportOldNotes(unittest.TestCase):

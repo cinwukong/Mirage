@@ -217,8 +217,13 @@ class Skill:
         self._stop = threading.Event()
         self._move_in()
         self._missed = self._closed_meanwhile()
-        if ticker:
-            threading.Thread(target=self._loop, daemon=True, name="mirage-calendar").start()
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="mirage-calendar") if ticker else None
+        if self._thread:
+            self._thread.start()
+
+    def _said(self, words):
+        """words with the capitals you used (Mirage 3.10 and newer know them)."""
+        return self.m.said(words) if hasattr(self.m, "said") else words
 
     # ---- kept in the skill's settings ----
     def _get(self, key):
@@ -273,6 +278,8 @@ class Skill:
                 self.m.log(f"Calendar: {e}")
 
     def tick(self):
+        if self._stop.is_set():
+            return  # reloaded: the new one rings from here
         now, ring = self.now(), self._missed
         self._missed = []
         with self.lock:
@@ -291,6 +298,8 @@ class Skill:
 
     def stop(self):
         self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(3)  # it may be ringing right now
 
     # ---- commands ----
     def claim(self, text):
@@ -317,7 +326,7 @@ class Skill:
             return 2, self.clear_todos
         m = TODO_ADD.match(text)
         if m:
-            return 2, lambda: self.add_todo(m.group(1))
+            return 2, lambda: self.add_todo(self._said(m.group(1)))
         if TODO_LIST.search(text):
             return 2, self.list_todos
         m = TODO_DROP.match(text)
@@ -407,7 +416,7 @@ class Skill:
     def _what(self, rest):
         what = re.sub(r"^.*?\bremind me\b\s*", "", rest)
         what = re.sub(r"^(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
-        return re.sub(r"\bmy\b", "your", what)
+        return re.sub(r"\bmy\b", "your", self._said(what), flags=re.I)
 
     def remind_from_words(self, text):
         text = REMIND_WORDS.sub("remind me", text)  # "set a reminder for 5 pm to …"
@@ -455,7 +464,7 @@ class Skill:
         words = re.sub(r"\bmy\b", "your", words.strip())
         with self.lock:
             items = self._get("reminders")
-            hit = next((r for r in items if words in r["text"] or r["text"] in words), None)
+            hit = next((r for r in items if words in r["text"].lower() or r["text"].lower() in words), None)
             if not hit:
                 return "I couldn't find that reminder."
             self._put("reminders", [r for r in items if r["id"] != hit["id"]])

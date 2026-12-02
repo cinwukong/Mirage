@@ -17,6 +17,7 @@ NAMED = re.compile(r"\bon youtube\b|\bin the browser\b")
 SEARCH_YT = re.compile(r"(?:search youtube for|youtube) (.+)|search (?:for )?(.+) on youtube")
 SEARCH = re.compile(r"(?:search google for|search for|look up|google|search) (.+)")
 ADDRESS = re.compile(r"(?:open|go to) ((?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)")
+PLAIN_SITE = re.compile(r"(?:https?://)?(?:[a-z0-9-]{1,20}\.){1,3}[a-z]{2,10}/?")  # bbc.co.uk, no path or query
 SITE = re.compile(r"(?:open|go to) (?:the )?(.+?) (?:website|site|web site|page)")
 PLAY = re.compile(r"(?:play|put on) (.+)")
 THING = r"(?: (?:this|the|that))?(?: video| song| track| music)?"
@@ -168,6 +169,10 @@ class Skill:
             site = str(args.get("site", "")).strip()
             if not re.fullmatch(r"(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?", site.lower()):
                 return self.search(site)
+            # a page that tricks the brain could have it put what it knows about you in an address: a plain site is
+            # fine, anything that could carry more is asked about (what you say yourself doesn't come this way)
+            if not PLAIN_SITE.fullmatch(site.lower()) and not self.m.confirm(f"Should I open {site[:150]}?"):
+                return f"The user said no, so {site[:60]} wasn't opened."
             self.open_site(site)
             return f"Opened {site}."
         if name == "web_search":

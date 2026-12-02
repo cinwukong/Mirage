@@ -2,7 +2,8 @@
 Mirage's updates: published releases only, installed with a way back.
 
 Where updates come from
-- The newest GitHub Release of UPDATE_REPO, never a branch, so work in progress on main never reaches anyone.
+- The newest GitHub Release of UPDATE_REPO, never a branch, so work in progress on main never reaches anyone. It's read
+  from github.com itself; the API, which only allows 60 requests an hour, is only used with a key (a private repository).
   A release is installed by Mirage only if it carries mirage-update.json (made by release_tool.py in the build),
   which names the app zip, its size and SHA-256: a broken or cut-off download is never installed.
 
@@ -134,6 +135,47 @@ def _download_asset(asset: dict, limit: int, on_bytes=None) -> bytes:
     return _get(asset["url"], accept="application/octet-stream", timeout=120, limit=limit, on_bytes=on_bytes)
 
 
+def find_update(repo_name: str):
+    """(the newest release's manifest, download(limit, on_bytes) -> its app zip). Raises UpdateError, or a network error."""
+    if TOKEN:
+        rel = latest_release(repo_name)
+        man = _asset(rel, MANIFEST)
+        if not man:
+            raise UpdateError("The newest release has no update files, so download the installer instead.")
+        m = read_manifest(_download_asset(man, 64 * 1024))
+        if version_tuple(m["version"]) != version_tuple(release_version(rel)):
+            raise UpdateError("The release and its manifest name different versions, so it wasn't installed.")
+        z = _asset(rel, m["file"])
+        if not z:
+            raise UpdateError("The release is missing its app file.")
+        return m, lambda limit, on_bytes=None: _download_asset(z, limit, on_bytes)
+    base = f"https://github.com/{repo_name}/releases/"
+    m = read_manifest(_get(base + "latest/download/" + MANIFEST, accept="application/octet-stream", limit=64 * 1024))
+    url = f"{base}download/v{m['version']}/{m['file']}"
+    return m, lambda limit, on_bytes=None: _get(url, accept="application/octet-stream", timeout=120, limit=limit,
+                                                on_bytes=on_bytes)
+
+
+def explain(e: urllib.error.HTTPError) -> str:
+    """What a refusal from GitHub means, in words."""
+    if e.code == 404:
+        return ("No update was found on GitHub. If the Mirage repository is private, add your GitHub key." if not TOKEN
+                else "No update was found, or GitHub refused the key.")
+    if e.code in (403, 429):
+        when = ""
+        try:
+            reset, wait = e.headers.get("X-RateLimit-Reset"), e.headers.get("Retry-After")
+            at = float(reset) if reset else time.time() + float(wait) if wait else 0
+            when = time.strftime("%H:%M", time.localtime(at)) if at else ""
+        except (AttributeError, ValueError, OSError):
+            pass
+        if when or e.code == 429:
+            return "GitHub is getting too many requests from your connection. Try again " + (f"after {when}." if when else "later.")
+    if e.code in (401, 403):
+        return f"GitHub refused the request (error {e.code}). Try again later."
+    return f"Couldn't check GitHub (error {e.code})."
+
+
 def release_version(release: dict) -> str:
     return re.sub(r"^[vV]", "", str(release.get("tag_name") or "")).strip()
 
@@ -178,24 +220,17 @@ def check(repo_name: str):
     if not repo_name:
         return None, False, "Updates aren't set up (no GitHub repository)."
     try:
-        rel = latest_release(repo_name)
+        latest = find_update(repo_name)[0]["version"]
     except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None, False, ("No releases found. If the Mirage repository is private, add your GitHub key."
-                                 if not TOKEN else "No releases found, or GitHub refused the key.")
-        if e.code in (401, 403):
-            return None, False, f"GitHub refused the request (error {e.code}). Try again later."
-        return None, False, f"Couldn't check GitHub (error {e.code})."
+        return None, False, explain(e)
+    except UpdateError as e:
+        return None, False, str(e)
     except Exception as e:
         return None, False, f"Couldn't reach GitHub ({e.__class__.__name__})."
-    latest = release_version(rel)
     if version_tuple(latest) <= version_tuple(read_version()):
         return latest, False, ""  # up to date
     if why_off():
         return latest, False, f"Version {latest} is out. " + why_off()
-    if not _asset(rel, MANIFEST):
-        return latest, False, (f"Version {latest} is out, but Mirage can't install it by itself. "
-                               "Download the installer from the Releases page.")
     return latest, True, ""
 
 
@@ -203,7 +238,7 @@ def read_manifest(data: bytes) -> dict:
     """The manifest as a dict, if it's well formed. Raises UpdateError otherwise."""
     try:
         m = json.loads(data.decode("utf-8"))
-        ok = (m.get("name") == "mirage" and isinstance(m.get("version"), str)
+        ok = (m.get("name") == "mirage" and re.fullmatch(r"\d+(?:\.\d+){0,3}", str(m.get("version", "")))
               and re.fullmatch(r"[\w.-]+\.zip", str(m.get("file", ""))) and isinstance(m.get("size"), int)
               and 0 < m["size"] <= MAX_ZIP and re.fullmatch(r"[0-9a-f]{64}", str(m.get("sha256", ""))))
     except (ValueError, AttributeError):
@@ -223,19 +258,13 @@ def apply(repo_name: str, progress=lambda message, done=None: None) -> list:
     if why_off():
         raise UpdateError(why_off())
     progress("Checking the update…", 0.03)
-    rel = latest_release(repo_name)
-    man = _asset(rel, MANIFEST)
-    if not man:
-        raise UpdateError("The newest release has no update files, so download the installer instead.")
-    m = read_manifest(_download_asset(man, 64 * 1024))
+    try:
+        m, download = find_update(repo_name)
+    except urllib.error.HTTPError as e:
+        raise UpdateError(explain(e))
     current = read_version()
     if version_tuple(m["version"]) <= version_tuple(current):
         raise UpdateError("You already have this version, or a newer one.")
-    if version_tuple(m["version"]) != version_tuple(release_version(rel)):
-        raise UpdateError("The release and its manifest name different versions, so it wasn't installed.")
-    z = _asset(rel, m["file"])
-    if not z:
-        raise UpdateError("The release is missing its app file.")
     progress("Downloading update…", 0.08)
     size, shown = m["size"], [-1]
 
@@ -245,7 +274,7 @@ def apply(repo_name: str, progress=lambda message, done=None: None) -> list:
             shown[0] = pct
             progress(f"Downloading update… {got / 1e6:.1f} of {size / 1e6:.1f} MB", 0.08 + 0.37 * pct / 100)
 
-    blob = _download_asset(z, size, on_bytes=downloaded)
+    blob = download(size, downloaded)
     if len(blob) != m["size"] or hashlib.sha256(blob).hexdigest() != m["sha256"]:
         raise UpdateError("The download doesn't match its checksum, so it wasn't installed.")
     progress("Checking the new version…", 0.5)

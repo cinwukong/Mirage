@@ -154,6 +154,12 @@ class DiscordTest(unittest.TestCase):
         self.assertEqual(self.answer("yes"), "Sent.")
         self.assertEqual(self.d.sent, [("@bobby", "see you at 5:30")])
 
+    def test_your_own_capitals_are_kept(self):
+        self.m.said = lambda words: words.replace("emma", "Emma")
+        self.say("message bob on discord saying emma is here")
+        self.answer("yes")
+        self.assertEqual(self.d.sent, [("@bobby", "Emma is here")])
+
     def test_many_ways_to_say_it(self):
         for said in ("tell bob on discord that i'm late", "send i'm late to bob on discord", "dm bob saying i'm late",
                      "send a message to bob on discord saying i'm late", "message bob on discord that i'm late"):

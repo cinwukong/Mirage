@@ -108,6 +108,22 @@ class CalendarTest(unittest.TestCase):
         self.later(minutes=20)
         self.assertEqual(self.m.rang[-1], "Your timer is done.")
 
+    def test_a_reload_doesnt_ring_twice(self):
+        self.say("set a timer for 1 minute")
+        old = self.skill
+        old.stop()
+        self.skill = self.fresh()
+        self.t += timedelta(minutes=1)
+        old.tick(), self.skill.tick()
+        self.assertEqual(self.m.rang, ["Your timer is done."])
+
+    def test_your_own_capitals_are_kept(self):
+        self.m.said = lambda words: {"call mom": "call Mom", "buy ikea shelf": "buy IKEA shelf"}.get(words, words)
+        self.say("remind me friday at 3 to call mom")
+        self.assertIn("call Mom", self.say("what are my reminders"))
+        self.assertEqual(self.say("add buy ikea shelf to my to-do list"), "Added buy IKEA shelf to your to-do list.")
+        self.assertEqual(self.say("check off ikea shelf"), "Nice. Checked off buy IKEA shelf.")
+
     def test_long_missed_timers_are_dropped_quietly(self):
         self.say("set a timer for 5 minutes")
         self.t += timedelta(hours=3)

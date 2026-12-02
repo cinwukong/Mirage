@@ -124,7 +124,8 @@ def install(progress=lambda m: None, log=lambda m: None):
         return False, f"Not enough free disk space: this needs about 2 GB and there's {free / 1e9:.1f} GB free."
     if not package_ready():
         progress("Installing the speech engine…")
-        r = subprocess.run(_pip("install", "--disable-pip-version-check", "sherpa-onnx", "numpy"),
+        r = subprocess.run(_pip("install", "--disable-pip-version-check", "-c", str(BASE_DIR / "requirements.txt"),
+                                "sherpa-onnx", "numpy"),
                            capture_output=True, text=True, creationflags=NO_WINDOW)
         if r.returncode != 0:
             err = next((l for l in reversed(r.stdout.splitlines() + r.stderr.splitlines()) if "ERROR" in l), "pip failed")
@@ -177,17 +178,10 @@ def remove_old_lines(home=HOME):
 
 
 def remove_old_engines(log=lambda m: None):
-    """Delete the big voice engine and Whisper that Mirage 2.1-2.3 used (about 6 GB), once."""
+    """Delete the files of the big voice engine Mirage 2.1-2.3 used (about 6 GB), once. Only Mirage's own folders: its
+    packages and the shared model cache may be used by other programs."""
     marker = HOME / ".old-engines-removed"
     if marker.exists():
-        return
-    old = [HOME / "voice_model", HOME / "voice_cache", BASE_DIR / "voice_model", BASE_DIR / "voice_cache", BASE_DIR / "voices"]
-    if not any(d.exists() for d in old):  # never had the old engine: nothing to clean (and other apps' files stay)
-        try:
-            HOME.mkdir(parents=True, exist_ok=True)
-            marker.write_text("nothing to remove")
-        except Exception:
-            pass
         return
     freed = 0
     for d in (HOME / "voice_model", HOME / "voice_cache", BASE_DIR / "voice_model", BASE_DIR / "voice_cache", BASE_DIR / "voices"):
@@ -195,16 +189,13 @@ def remove_old_engines(log=lambda m: None):
             for root, _, files in os.walk(d):
                 freed += sum(os.path.getsize(os.path.join(root, f)) for f in files if os.path.exists(os.path.join(root, f)))
             shutil.rmtree(d, ignore_errors=True)
-    hub = Path.home() / ".cache" / "huggingface" / "hub"
-    for d in hub.glob("models--Systran--faster-whisper-*") if hub.exists() else []:
-        shutil.rmtree(d, ignore_errors=True)
-    # packages only Mirage's old voice and Whisper used
-    r = subprocess.run(_pip("uninstall", "-y", "omnivoice", "torch", "transformers", "accelerate",
-                        "faster-whisper", "ctranslate2"), capture_output=True, text=True, creationflags=NO_WINDOW)
-    log(f"Removed the old voice engine and Whisper ({freed / 1e9:.1f} GB of models; pip: "
-        f"{'ok' if r.returncode == 0 else r.stderr.strip()[-200:]})")
-    HOME.mkdir(parents=True, exist_ok=True)
-    marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
+    if freed:
+        log(f"Removed the old voice engine's files ({freed / 1e9:.1f} GB).")
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        marker.write_text(time.strftime("%Y-%m-%d %H:%M"))
+    except OSError:
+        pass
 
 
 # --------------------------------------------------------------------------- #
@@ -859,14 +850,14 @@ class EchoMeter:
 
 def strip_wake(text: str, extra_words=()):
     """'Mirage, open YouTube.' -> (True, 'open youtube'). The wake word counts in the first few words."""
-    t = text.lower().strip()
+    t = text.strip()  # your capitals stay: names in a message or a memory
     words = sorted(set(WAKE_SOUNDS) | {w.lower() for w in extra_words if w.strip()}, key=len, reverse=True)
-    m = re.search(r"\b(" + "|".join(re.escape(w) for w in words) + r")\b", t)
+    m = re.search(r"\b(" + "|".join(re.escape(w) for w in words) + r")\b", t, re.I)
     found = bool(m and len(t[:m.start()].split()) <= 4)
     if found:
         t = t[m.end():]
-    t = re.sub(r"\bp\.\s?m\.?", "pm", t)
-    t = re.sub(r"\ba\.\s?m\.?", "am", t)
+    t = re.sub(r"\bp\.\s?m\.?", "pm", t, flags=re.I)
+    t = re.sub(r"\ba\.\s?m\.?", "am", t, flags=re.I)
     t = re.sub(r"[^\w\s':%.-]", " ", t)
     t = re.sub(r"(?<!\d)\.(?!\d)", " ", t)
     return found, re.sub(r"\s+", " ", t).strip(" -")
