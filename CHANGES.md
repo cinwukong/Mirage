@@ -3,6 +3,15 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.9.1
+- Saying “no” to a skill’s question now always reaches it. Before, “no” to sending a Discord message could leave the question open for a minute.
+- Only a clear yes counts when Mirage asks before sending, deleting or buying: not “ok hold on”.
+- Mirage asks before the brain clicks something it can’t read the name of, like buttons in Discord or games.
+- “Forget about …” matches whole words, and asks first when more than one memory would go.
+- What Mirage says is no longer kept as sound files, and the old ones are deleted. Messages it reads to you aren’t kept anywhere.
+- The help report leaves out reminders and timers again (3.7.0 let them through).
+- If the settings file gets damaged, Mirage goes back to the last good one and keeps the damaged file.
+
 ## 3.9.0
 - Roblox Studio commands (playtest, stop, save, opening your games) and Quick facts are removed. With them gone, everything left under “Part of Mirage” is its core.
 

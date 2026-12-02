@@ -1,0 +1,224 @@
+"""The engine's safety nets: what counts as yes, a "no" to a skill, forgetting, private words and a damaged settings
+file. Only pretend parts and throwaway folders; nothing is written to your own log or settings."""
+import json
+import queue
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import memories  # noqa: E402
+import mirage  # noqa: E402
+import skills  # noqa: E402
+
+_real = {}
+
+
+def setUpModule():
+    for name in ("log", "LOG_PATH", "CONFIG_PATH"):
+        _real[name] = getattr(mirage, name)
+    mirage.logged = []
+    mirage.log = mirage.logged.append
+    _real["folder"] = Path(tempfile.mkdtemp())
+    mirage.LOG_PATH = _real["folder"] / "mirage.log"
+
+
+def tearDownModule():
+    shutil.rmtree(_real.pop("folder"), ignore_errors=True)
+    for name, value in _real.items():
+        setattr(mirage, name, value)
+
+
+class YesOrNo(unittest.TestCase):
+    def yes(self, text):
+        return mirage.Engine._is_yes(mirage.Engine, text)
+
+    def test_only_a_clear_yes_counts(self):
+        for said in ("yes", "Yeah.", "yep, go ahead", "Mirage, yes please", "okay do it", "sure", "send it", "go for it",
+                     "yes send it", "of course", "that's right", "yes yes", "ok, thanks"):
+            self.assertTrue(self.yes(said), said)
+        for said in ("ok hold on", "sure never mind", "right click it", "okay actually nah", "please leave it", "right",
+                     "yes but not that one", "no", "wait", "yes or no", "what", "yesterday", "", "okay what is that",
+                     "sure about that?", "don't send it", "please"):
+            self.assertFalse(self.yes(said), said)
+
+
+class AnsweringASkill(unittest.TestCase):
+    def take(self, said, waiting=True):
+        self.got, self.ended = [], []
+        mirage.Engine._take(NS(
+            hands=NS(active=False), _last_reply="Send “hi” to bobby on Discord?", _answer=lambda c: False,
+            _follow_lock=threading.Lock(), _follow_pending=False, awaiting_until=0, cmd_q=NS(put=self.got.append),
+            end_follow_up=lambda: self.ended.append(1), open_follow_up=lambda *a: None,
+            voice=NS(say=lambda *a: None), skillset=NS(waiting=lambda: waiting)), said, True)
+        return [str(g) for g in self.got]
+
+    def test_every_answer_reaches_the_skill_that_asked(self):
+        for said in ("No.", "nope", "stop", "never mind", "hold on", "thanks", "yes", "okay"):
+            self.assertEqual(self.take(said), [said], said)
+
+    def test_an_answer_that_ends_things_doesnt_keep_the_microphone_open(self):
+        self.take("No.")
+        self.assertNotIsInstance(self.got[0], mirage.Heard)
+        self.take("yes")
+        self.assertIsInstance(self.got[0], mirage.Heard)
+
+    def test_with_nothing_asked_no_still_ends_the_conversation(self):
+        self.assertEqual(self.take("No.", waiting=False), [])
+        self.assertTrue(self.ended)
+
+
+class Forgetting(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.mem = memories.Memories(self.dir / "m.db")
+        self.asked, self.answer = [], False
+        self.engine = NS(memory=self.mem, skills=skills, confirm=lambda q: self.asked.append(q) or self.answer)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def forget(self, words):
+        return mirage.Engine.forget(self.engine, words)
+
+    def test_one_memory_goes_without_asking(self):
+        for f in ("The user's cat is called Bruno", "The user moved to a new location in May", "The user studies education"):
+            self.mem.remember(f)
+        self.assertEqual(self.forget("my cat"), "Forgotten.")
+        self.assertEqual((len(self.mem.facts()), self.asked), (2, []))
+
+    def test_several_are_asked_about_first(self):
+        self.mem.remember("The user's cat is called Bruno")
+        self.mem.remember("The user's cat is scared of thunder")
+        self.assertEqual(self.forget("my cat"), "Okay, I kept them.")
+        self.assertEqual(len(self.mem.facts()), 2)
+        self.assertIn("2 things", self.asked[0])
+        self.assertIn("Bruno", self.asked[0])
+        self.answer = True
+        self.assertEqual(self.forget("my cat"), "Forgotten.")
+        self.assertEqual(self.mem.facts(), [])
+
+    def test_nothing_like_that(self):
+        self.mem.remember("The user studies education")
+        self.assertEqual(self.forget("my cat"), "I couldn't find that in my memory.")
+        self.assertEqual(self.forget("it"), "I couldn't find that in my memory.")
+
+
+class PrivateWords(unittest.TestCase):
+    def voice(self):
+        v = mirage.Voice.__new__(mirage.Voice)
+        v.engine = NS(_last_reply=None, emit=lambda *a: None, cfg={}, _cmd_n=0, COMMON_LINES=mirage.Engine.COMMON_LINES)
+        v.q, v.speaking, v._hushed, v.current = queue.Queue(), threading.Event(), -1, ""
+        v.said = mirage.collections.deque(maxlen=8)
+        return v
+
+    def test_only_mirages_own_common_lines_are_kept_as_sound(self):
+        v = self.voice()
+        v.say("Your dentist appointment is at nine.")
+        v.say("Done.")
+        v.say("Done.", private=True)
+        self.assertEqual([v.keeps(v.q.get()) for _ in range(3)], [False, True, False])
+
+    def test_private_words_stay_out_of_the_log(self):
+        v = self.voice()
+        mirage.logged.clear()
+        v.say("bobby says the code word is walrus", private=True)
+        v.said.append((v.q.get(), mirage.time.time()))
+        self.assertEqual(v.quote("the code word is walrus"), "(private)")  # the microphone heard it back
+        self.assertNotIn("walrus", " ".join(mirage.logged))
+        v.said.clear()
+        self.assertEqual(v.quote("open discord"), "'open discord'")
+
+
+class SettingsFile(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        mirage.CONFIG_PATH = self.dir / "config.json"
+        mirage.config_problem = ""
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write(self, text):
+        mirage.CONFIG_PATH.write_text(text, encoding="utf-8")
+
+    def test_a_damaged_file_falls_back_to_the_last_good_settings(self):
+        self.write(json.dumps({"personality": "dry", "voice_commands": [{"phrase": "x"}]}))
+        mirage.load_config()  # a good start keeps a copy
+        for broken in ('{"personality": "dry", ', "", "[]", "null", "\x00\x00\x00"):
+            self.write(broken)
+            cfg = mirage.load_config()
+            self.assertEqual((cfg["personality"], cfg["voice_commands"]), ("dry", [{"phrase": "x"}]), repr(broken))
+            self.assertIn("last good", mirage.config_problem)
+            self.assertEqual(json.loads(mirage.CONFIG_PATH.read_text(encoding="utf-8"))["personality"], "dry")
+
+    def test_the_damaged_file_is_kept(self):
+        self.write('{"anthropic_api_key": "sk-mine", ')
+        cfg = mirage.load_config()
+        self.assertEqual(cfg["anthropic_api_key"], "")
+        mirage.save_config(cfg)
+        kept = [p.read_text(encoding="utf-8") for p in self.dir.glob("config.damaged-*.json")]
+        self.assertEqual(kept, ['{"anthropic_api_key": "sk-mine", '])
+        self.assertIn("damaged", mirage.config_problem)
+
+    def test_a_file_that_cant_be_read_right_now_isnt_called_damaged(self):
+        self.write(json.dumps({"personality": "dry"}))
+        mirage.load_config()
+        real, tries = mirage.read_settings, []
+
+        def busy(path):
+            tries.append(path)
+            if path == mirage.CONFIG_PATH and len(tries) < 3:
+                raise PermissionError("in use")
+            return real(path)
+        mirage.read_settings = busy
+        try:
+            self.assertEqual(mirage.load_config()["personality"], "dry")
+        finally:
+            mirage.read_settings = real
+        self.assertEqual((list(self.dir.glob("config.damaged-*.json")), mirage.config_problem), ([], ""))
+
+    def test_a_file_that_stays_busy_is_never_lost(self):
+        mine = json.dumps({"personality": "mine"})
+        self.write(mine)
+        real, mirage.READ_TRIES = mirage.read_settings, 2
+
+        def busy(path):
+            raise PermissionError("in use")
+        mirage.read_settings = busy
+        try:
+            cfg = mirage.load_config()
+        finally:
+            mirage.read_settings, mirage.READ_TRIES = real, 25
+        self.assertEqual(mirage.config_problem, "")
+        self.assertEqual(mirage.CONFIG_PATH.read_text(encoding="utf-8"), mine)  # loading changed nothing
+        mirage.save_config(cfg)  # and before anything is saved over it, it's put aside
+        self.assertEqual([p.read_text(encoding="utf-8") for p in self.dir.glob("config.damaged-*.json")], [mine])
+        mirage.save_config(cfg)
+        self.assertEqual(len(list(self.dir.glob("config.damaged-*.json"))), 1)  # once
+
+    def test_a_folder_that_cant_be_written_doesnt_stop_mirage(self):
+        self.write("{broken")
+        real = mirage.save_config
+
+        def full(cfg):
+            raise OSError("disk full")
+        mirage.save_config = full
+        try:
+            self.assertTrue(mirage.load_config()["wake_words"])
+        finally:
+            mirage.save_config = real
+
+    def test_a_new_install_and_a_healthy_file(self):
+        self.assertFalse(mirage.load_config()["setup_done"])
+        self.assertEqual(mirage.config_problem, "")
+        self.write(json.dumps({"apps": "nonsense"}))
+        self.assertIsInstance(mirage.load_config()["apps"], dict)
+
+
+if __name__ == "__main__":
+    unittest.main()

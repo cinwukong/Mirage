@@ -30,7 +30,7 @@ if sys.platform.startswith("win") and os.environ.get("LOCALAPPDATA"):
 else:
     HOME = BASE_DIR
 MODELS = HOME / "speech"
-CACHE_DIR = HOME / "voice_lines"
+CACHE_DIR = HOME / "common_lines"  # sound files of the few lines Mirage says most, and nothing else
 NO_WINDOW = 0x08000000 if sys.platform.startswith("win") else 0
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 # (what, download, folder or file it unpacks to, files that must be there, size in MB, SHA-256 of the download).
@@ -171,6 +171,11 @@ def install(progress=lambda m: None, log=lambda m: None):
     return True, "Installed."
 
 
+def remove_old_lines(home=HOME):
+    """Until 3.9.1 every short sentence Mirage said was kept as a sound file. Delete those."""
+    shutil.rmtree(Path(home) / "voice_lines", ignore_errors=True)
+
+
 def remove_old_engines(log=lambda m: None):
     """Delete the big voice engine and Whisper that Mirage 2.1-2.3 used (about 6 GB), once."""
     marker = HOME / ".old-engines-removed"
@@ -302,14 +307,16 @@ class Words:
         out[(word[:-1] if word.endswith("e") and not word.endswith("ee") else word) + "ing"] = ph + " ɪ ŋ"
         return {k: v for k, v in out.items() if k not in self.say}
 
-    def learn(self, word):
-        """If word is a form of one Kokoro knows, learn how to say it. Returns the plain word to use meanwhile."""
+    def learn(self, word, keep=True):
+        """If word is a form of one Kokoro knows, learn how to say it (keep: False only looks). Returns the plain word
+        to use meanwhile."""
         for base in (word[:-1], word[:-2], word[:-3] + "y", word[:-3], word[:-3] + "e", word[:-1] if word.endswith("d") else ""):
             if base and base in self.say:
                 ph = self.forms(base).get(word)
                 if ph:
-                    self.say[word] = ph
-                    self.new[word] = ph
+                    if keep:
+                        self.say[word] = ph
+                        self.new[word] = ph
                     return base
         return None
 
@@ -346,7 +353,7 @@ class Words:
                     best[j] = best[i] + [piece]
         return best[n]
 
-    def fix(self, word):
+    def fix(self, word, learn=True):
         low = word.lower()
         if not re.search(r"[a-z]", low):
             return word
@@ -354,9 +361,10 @@ class Words:
             return self.pending[low]
         if low in self.say:
             return word
-        base = self.learn(low)
+        base = self.learn(low, learn)
         if base:
-            self.pending[low] = base
+            if learn:
+                self.pending[low] = base
             return base
         if low.endswith(("'s", "’s")) and low[:-2] in self.known:
             base = low[:-2]
@@ -372,7 +380,8 @@ class Words:
             return " ".join(pieces)
         return " ".join(low.replace("'", ""))  # spell it out
 
-    def speakable(self, text: str) -> str:
+    def speakable(self, text: str, learn=True) -> str:
+        """learn: False for private words, which mustn't end up in the file of learned words."""
         t = text
         t = re.sub(r"https?://\S+", "a link", t)
         t = re.sub(r"[*_`#>|~]", " ", t)                      # leftover markdown
@@ -389,7 +398,7 @@ class Words:
         t = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: ordinal_words(int(m.group(1))), t)
         t = re.sub(r"(?<![\d.])-(\d)", r"minus \1", t)
         t = re.sub(r"\d[\d,]*(?:\.\d+)?", _num, t)
-        t = re.sub(r"[A-Za-z][A-Za-z'’]*", lambda m: self.fix(m.group(0)), t)
+        t = re.sub(r"[A-Za-z][A-Za-z'’]*", lambda m: self.fix(m.group(0), learn), t)
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
@@ -497,6 +506,7 @@ class Speech:
         self._cache = {}
         self._warm_run = 0
         self.played = collections.deque(maxlen=6)  # what the voice played lately, for EchoMeter
+        remove_old_lines()
 
     def ready(self):
         return self.tts is not None and self.asr is not None
@@ -591,7 +601,7 @@ class Speech:
                 for k in pending:
                     self.words.pending.pop(k, None)
                 self._cache = {k: v for k, v in self._cache.items() if not any(w in k[-1] for w in pending)}
-                self.log(f"Voice learned: {', '.join(pending)}")
+                self.log(f"The voice learned {len(pending)} new word{'s' if len(pending) != 1 else ''}.")  # not which: private
             except Exception as e:
                 self.log(f"Couldn't reload the voice with new words: {e}")
             finally:
@@ -615,14 +625,14 @@ class Speech:
             return s.result.text.strip()
 
     # ---- the voice ----
-    def synth(self, text, voice=DEFAULT_VOICE, speed=1.0, pitch=0, robot=0):
+    def synth(self, text, voice=DEFAULT_VOICE, speed=1.0, pitch=0, robot=0, private=False):
         """Text -> (float32 audio, sample rate), with pitch and robot effects."""
         import numpy as np
         if self.tts is None:
             raise RuntimeError("Mirage's voice isn't loaded.")
         sid = VOICE_IDS.get(voice, VOICE_IDS[DEFAULT_VOICE])
         lift = 2 ** (max(-6, min(6, int(pitch))) / 12)
-        said = self.words.speakable(text)
+        said = self.words.speakable(text, learn=not private)
         if self.words.pending:
             self._learned_words()
         if not re.search(r"[a-z]", said, re.I):
@@ -637,13 +647,16 @@ class Speech:
     def _cache_file(self, key):
         return CACHE_DIR / (hashlib.sha1("|".join(map(str, key)).encode("utf-8")).hexdigest()[:20] + ".wav")
 
-    def line(self, text, voice, speed, pitch, robot):
-        """Audio for one sentence: kept in memory and saved to disk when it's short, so repeats are instant."""
+    def line(self, text, voice, speed, pitch, robot, keep=False, private=False):
+        """Audio for one sentence: kept in memory when it's short, so repeats are instant. keep: also saved to disk
+        (only for lines Mirage says all the time, which say nothing about you). private: not kept anywhere."""
         import numpy as np
+        if private:
+            return self.synth(text, voice, speed, pitch, robot, private=True)
         key = (voice, round(speed, 2), int(pitch), int(robot), text.strip().lower())
         got = self._cache.get(key)
         short = len(text) <= 80
-        f = self._cache_file(key) if short else None
+        f = self._cache_file(key) if short and keep else None
         if got is None and f is not None and f.exists():
             try:
                 with wave.open(str(f), "rb") as w:
@@ -659,7 +672,7 @@ class Speech:
                     CACHE_DIR.mkdir(parents=True, exist_ok=True)
                     f.write_bytes(_wav_bytes(*got))
                     files = sorted(CACHE_DIR.glob("*.wav"), key=lambda p: p.stat().st_mtime)
-                    for old in files[:max(0, len(files) - 1500)]:
+                    for old in files[:max(0, len(files) - 300)]:
                         old.unlink()
                 except Exception:
                     pass
@@ -669,7 +682,8 @@ class Speech:
             self._cache[key] = got
         return got
 
-    def speak(self, text, voice=DEFAULT_VOICE, speed=1.0, pitch=0, robot=0, volume=1.0, stop=None, on_piece=None):
+    def speak(self, text, voice=DEFAULT_VOICE, speed=1.0, pitch=0, robot=0, volume=1.0, stop=None, on_piece=None,
+              keep=False, private=False):
         """Say text out loud; the next sentence is made while the current one plays. stop() -> True cuts it short.
         on_piece(i): called as piece i of split_sentences(text) starts playing (the subtitles follow it)."""
         import numpy as np
@@ -681,7 +695,7 @@ class Speech:
         for i, chunk in enumerate(split_sentences(text)):
             if stop and stop():
                 break
-            x, sr = self.line(chunk, voice, speed, pitch, robot)
+            x, sr = self.line(chunk, voice, speed, pitch, robot, keep, private)
             x = np.clip(x * max(0.0, min(1.0, volume)), -1, 1)
             if sd is None:
                 if on_piece:
@@ -727,7 +741,8 @@ class Speech:
                 if self.tts is None or run != self._warm_run:
                     return
                 try:
-                    self.line(t, voice, speed, pitch, robot)
+                    for piece in split_sentences(t):  # as speak() will ask for them
+                        self.line(piece, voice, speed, pitch, robot, keep=True)
                 except Exception as e:
                     self.log(f"Couldn't prepare {t!r}: {e}")
                     return

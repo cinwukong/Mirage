@@ -200,29 +200,99 @@ DEFAULT_CONFIG = {
 }
 
 
+config_problem = ""  # what to tell you when the settings file was damaged
+READ_TRIES = 25      # how often to try a settings file another program has open (0.2 s apart)
+_unread = False      # config.json couldn't be read: put it aside before saving over it
+
+
+def read_settings(path) -> dict:
+    """The settings in a file. ValueError when it's damaged, OSError when it can't be read right now."""
+    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict) or not cfg:
+        raise ValueError("there are no settings in it")
+    return cfg
+
+
+def _rescue_settings(defaults: dict, why: str, damaged: bool) -> dict:
+    """config.json can't be used: put a damaged one aside (it's never thrown away) and go back to the last good copy."""
+    global config_problem
+    log(f"config.json can't be used ({why}).")
+    if damaged:
+        try:
+            os.replace(CONFIG_PATH, _put_aside())
+        except OSError as e:
+            log(f"Couldn't put the damaged config.json aside: {e}")
+    try:
+        cfg = read_settings(CONFIG_PATH.with_name("config.last-good.json"))
+        problem = "Your settings file was damaged, so I went back to the last good one."
+    except (OSError, ValueError):
+        cfg = defaults
+        problem = ("Your settings file was damaged and there was no good copy, so the settings are back to normal. "
+                   "The damaged file is kept in Mirage's data folder.")
+    if damaged:
+        config_problem = problem
+    return cfg
+
+
+def _put_aside() -> Path:
+    return CONFIG_PATH.with_name(f"config.damaged-{datetime.now():%Y%m%d-%H%M%S}.json")
+
+
 def load_config() -> dict:
+    global _unread
     defaults = json.loads(json.dumps(DEFAULT_CONFIG))
     if not CONFIG_PATH.exists():
         defaults.update(json.loads(json.dumps(NEW_INSTALL)))
         save_config(defaults)
         log("New install: created settings.")
         return defaults
-    try:
-        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception as e:
-        log(f"config.json is invalid ({e}); using defaults.")
-        return defaults
+    cfg, why, damaged = None, "", False
+    for _ in range(READ_TRIES):
+        try:
+            cfg = read_settings(CONFIG_PATH)
+            break
+        except OSError as e:  # another program has it open: that isn't damage
+            why = str(e)
+            time.sleep(0.2)
+        except ValueError as e:
+            why, damaged = str(e), True
+            break
+    rescued = cfg is None
+    if rescued:
+        cfg = _rescue_settings(defaults, why, damaged)
+        _unread = not damaged
+    else:
+        try:  # these settings work: keep a copy to go back to
+            good = CONFIG_PATH.with_name("config.last-good.json")
+            tmp = good.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            os.replace(tmp, good)
+        except OSError as e:
+            log(f"Couldn't keep a copy of the settings: {e}")
     if "setup_done" not in cfg:  # settings from before 3.0: this person already set Mirage up
         cfg["setup_done"] = True
         cfg.setdefault("builtins_off", [])
     for k, v in defaults.items():
         cfg.setdefault(k, v)
+    if not isinstance(cfg["apps"], dict):
+        cfg["apps"] = json.loads(json.dumps(DEFAULT_CONFIG["apps"]))
     cfg["apps"].setdefault(SYSTEM, {})
+    if damaged:
+        try:
+            save_config(cfg)
+        except OSError as e:
+            log(f"Couldn't save settings: {e}")
     return cfg
 
 
 def save_config(cfg: dict) -> None:
+    global _unread
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if _unread:  # these settings were never read: keep them (while that fails, nothing is saved over them either)
+        import shutil
+        if CONFIG_PATH.exists():
+            shutil.copyfile(CONFIG_PATH, _put_aside())
+        _unread = False
     tmp = CONFIG_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     os.replace(tmp, CONFIG_PATH)
@@ -383,6 +453,10 @@ class Heard(str):
     """A command you said out loud (typed ones are plain strings): after the reply, Mirage keeps listening."""
 
 
+class Private(str):
+    """Someone else's words, said because you asked to hear them: never kept as sound or written to the log."""
+
+
 # Said while Mirage is waiting for you to carry on: these end the conversation instead of being commands.
 FOLLOW_UP_END = re.compile(r"(?:no|nope|nah|nothing|no thanks?|no thank you|never ?mind|that'?s (?:all|it|everything)|"
                            r"i'?m (?:good|done|fine)|all good|stop(?: it| talking| that)?|cancel|shut up|be quiet|quiet|enough|okay stop|"
@@ -481,6 +555,15 @@ class Voice:
     def last_end(self) -> float:
         return self.said[-1][1] if self.said else 0.0
 
+    def keeps(self, text) -> bool:
+        """Whether this line may be kept as a sound file: only the handful Mirage says most (Engine.COMMON_LINES)."""
+        return not isinstance(text, Private) and text in self.engine.COMMON_LINES
+
+    def quote(self, heard) -> str:
+        """What the microphone heard, for the log. Just after private words it may be those coming back."""
+        lately = [text for text, t in list(self.said) if time.time() - t < 30] + [self.current]
+        return "(private)" if any(isinstance(t, Private) for t in lately) else repr(heard)
+
     def recent_text(self, seconds=4.0) -> str:
         """What Mirage is saying or said in the last few seconds (to tell its own echo from you)."""
         now = time.time()
@@ -549,7 +632,7 @@ class Voice:
             wav = self._vs_cache.get(key)
             if wav is None:
                 wav = voicestudio_speech(url, voice, text, speed)
-                if len(text) <= 40:  # remember short, repeated lines like "Yes?"
+                if len(text) <= 40 and not isinstance(text, Private):  # remember short, repeated lines like "Yes?"
                     if len(self._vs_cache) > 60:
                         self._vs_cache.clear()
                     self._vs_cache[key] = wav
@@ -583,7 +666,8 @@ class Voice:
         try:
             voice, speed, pitch, robot = engine.voice_settings()
             sp.speak(text, voice, speed, pitch, robot, float(engine.cfg.get("voice_volume", 1.0)),
-                     stop=self.interrupt.is_set, on_piece=lambda i: engine.emit("speech_progress", (text, i)))
+                     stop=self.interrupt.is_set, on_piece=lambda i: engine.emit("speech_progress", (text, i)),
+                     keep=self.keeps(text), private=isinstance(text, Private))
             self._lv_warned = False
             return True
         except Exception as e:
@@ -608,7 +692,7 @@ class Voice:
             return  # you cut this reply off; don't carry on with the rest of it
         if force or self.engine.cfg.get("speak_replies", True):
             self.speaking.set()
-            self.q.put(text)
+            self.q.put(Private(text) if private else text)
 
 
 # --------------------------------------------------------------------------- #
@@ -876,7 +960,10 @@ class SkillEnv:
         done = list(self.e.cfg.get("taken_over_by_skills") or [])
         if key not in done:
             self.e.cfg["taken_over_by_skills"] = done + [key]
-            save_config(self.e.cfg)
+            try:
+                save_config(self.e.cfg)
+            except OSError as e:
+                log(f"Couldn't save settings: {e}")
 
     def alarm(self, text):
         log(f"Alarm: {text}")
@@ -990,6 +1077,8 @@ class Engine:
     def __init__(self, on_event=None):
         self.cfg = load_config()
         self._listeners = [on_event] if on_event else []
+        if config_problem:
+            self.emit("system", config_problem)
         self.status, self.status_detail = "loading", ""
         self.mic_muted = False
         self.mic_error = False
@@ -1187,8 +1276,9 @@ class Engine:
             self.cmd_q.put(text)
 
     # ---- yes or no before something that can't be undone ----
-    YES = re.compile(r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|go for it|send it|please do|please|"
-                     r"confirm|correct|affirmative|absolutely|of course|right)\b")
+    _YES = (r"(?:yes|yeah|yep|yup|sure|ok|okay|do it|do that|go ahead|go for it|send it|please do|confirm|correct|"
+            r"affirmative|absolutely|definitely|of course|that'?s right)")
+    YES = re.compile(_YES + r"(?:[ ,.!]+(?:" + _YES + r"|please|now|thanks|thank you|mirage))*")  # the whole answer
 
     def confirm(self, question: str, timeout=20.0) -> bool:
         """Ask out loud and wait for "yes" (said or typed). Anything else, Esc, or silence is a no."""
@@ -1198,8 +1288,8 @@ class Engine:
         return yes
 
     def _is_yes(self, text) -> bool:
-        c = re.sub(r"^(?:mirage[, ]+)", "", text.lower().strip(" .,!?"))
-        return bool(self.YES.match(c)) and not re.search(r"\b(?:no|not|don'?t|stop|cancel|wait)\b", c)
+        c = re.sub(r"^(?:mirage[, ]+)", "", text.lower().strip(" .,!"))
+        return bool(self.YES.fullmatch(c))  # "ok hold on" and "yes?" aren't a yes
 
     def ask_user(self, question: str, timeout=25.0):
         """Ask something out loud and wait for the answer, said or typed. None if nothing comes."""
@@ -1232,6 +1322,20 @@ class Engine:
         answer["said"] = text
         ev.set()
         return True
+
+    def forget(self, words) -> str:
+        """"Forget about my cat": the memories with those words. Several are read out and asked about first."""
+        hits = self.memory.matching(words)
+        if not hits:
+            return "I couldn't find that in my memory."
+        if len(hits) > 1:
+            some = "; ".join(self.skills.spoken_fact(f["text"]).rstrip(".") for f in hits[:3])
+            more = f"; and {len(hits) - 3} more" if len(hits) > 3 else ""
+            if not self.confirm(f"That's {len(hits)} things I remember: {some}{more}. Should I forget them all?"):
+                return "Okay, I kept them."
+        for f in hits:
+            self.memory.delete_fact(f["id"])
+        return "Forgotten."
 
     # ---- speaking up on its own ----
     def _presence_loop(self):
@@ -1607,7 +1711,7 @@ class Engine:
         if said:
             score = echo_score(heard, said)
             if score >= 0.75 and len(_letters(heard)) >= 8:
-                self._heard_myself(f"heard my own words: {heard!r}")
+                self._heard_myself(f"heard my own words: {self.voice.quote(heard)}")
             if score >= 0.75 or self.speakers():
                 heard = strip_echo(heard, said)  # keep what you said in between
                 if echo_score(heard, said) >= 0.75:
@@ -1629,7 +1733,7 @@ class Engine:
         except Exception:
             return
         if heard and self._cuts_in(heard):
-            log(f"Talked over by: {heard!r}")
+            log(f"Talked over by: {self.voice.quote(heard)}")
             self._barge_in()
 
     def _barge_in(self):
@@ -1647,6 +1751,13 @@ class Engine:
         if self.hands.active and (FOLLOW_UP_END.fullmatch(c) or FOLLOW_UP_WAIT.fullmatch(c)):
             self.hands.halt("you said stop")  # it's using the PC: stop that now
             return self.end_follow_up()
+        if self.skillset.waiting():  # a skill asked something: this is the answer, also "no" and "never mind"
+            with self._follow_lock:
+                self._follow_pending = False
+                self.awaiting_until = 0
+            ends = FOLLOW_UP_END.fullmatch(c) or FOLLOW_UP_THANKS.fullmatch(c)
+            self.cmd_q.put(command if ends else Heard(command))
+            return
         if follow:
             if FOLLOW_UP_WAIT.fullmatch(c):
                 return self.open_follow_up(12)
@@ -1680,11 +1791,11 @@ class Engine:
             raw, heard = heard, self._clean(heard, echo)
             if not heard:
                 if echo and word_list(raw):
-                    log(f"(that was my own voice: {raw!r})")
+                    log(f"(that was my own voice: {self.voice.quote(raw)})")
                 continue
             found, command = self.speech_mod.strip_wake(heard, self.cfg.get("wake_words", []))
             if over and not found and self.speakers():
-                log(f"(said over me without my name, on speakers: {heard!r})")
+                log(f"(said over me without my name, on speakers: {self.voice.quote(heard)})")
                 continue  # through speakers that's usually a mix of you and me; only "Mirage, …" counts
             barged = echo and self.barge_in_on() and self._cuts_in(heard)
             if barged:
@@ -1873,8 +1984,7 @@ class Engine:
                 return say("Got it. I'll remember that.")
             m = re.match(r"^forget (?:that |about )?(.+)$", text)
             if m:
-                n = mem.forget(m.group(1))
-                return say("Forgotten." if n else "I couldn't find that in my memory.")
+                return say(self.forget(m.group(1)))
             if re.fullmatch(r"(?:get to know me|interview me|ask me (?:some |a few )?questions(?: about me)?|"
                             r"learn about me|let'?s get to know each other)", text):
                 return say(self.interview())

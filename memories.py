@@ -185,12 +185,14 @@ class Memories:
         with self._db() as db:
             return db.execute("DELETE FROM facts WHERE id = ?", (int(fact_id),)).rowcount > 0
 
+    def matching(self, words: str) -> list:
+        """The facts that have all of the given words, as whole words ("cat" isn't in "location")."""
+        keys = _keys(words, drop_short=False)
+        return [f for f in self.facts(None) if keys <= _keys(f["text"], drop_short=False)] if keys else []
+
     def forget(self, words: str) -> int:
-        """Forget the facts that contain all of the given words. Returns how many."""
-        keys = _words(words)
-        if not keys:
-            return 0
-        gone = [f["id"] for f in self.facts(None) if all(k in f["text"].lower() for k in keys)]
+        """Forget the facts that have all of the given words. Returns how many."""
+        gone = [f["id"] for f in self.matching(words)]
         with self._db() as db:
             db.executemany("DELETE FROM facts WHERE id = ?", [(i,) for i in gone])
         return len(gone)

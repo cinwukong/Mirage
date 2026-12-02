@@ -15,7 +15,7 @@ from pathlib import Path
 LOG_LINES = 300
 _STAMP = re.compile(r"^(\[\d\d:\d\d:\d\d\] )(.*)$")
 # log lines whose whole text after the label is private
-_PRIVATE = re.compile(r"^(YOU:|MIRAGE:|Heard:|Speaking up:|Reminder due:|Memory:|Conversation ended:|Talked over by:|"
+_PRIVATE = re.compile(r"^(YOU:|MIRAGE:|Heard:|Speaking up:|Reminder due:|Alarm:|Voice learned:|Memory:|Conversation ended:|Talked over by:|"
                       r"Learning from the conversation failed:|Interview:)\s*.*$")
 _TOOL = re.compile(r"^(Brain tool: \w+|Claude Code: refused \w+)\b.*$")
 _QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")

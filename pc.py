@@ -148,6 +148,8 @@ THIS = re.compile(r"^(?:this|it|that|here|current|active|this one|the one i'?m (
 
 MESSAGING = re.compile(r"discord|whatsapp|telegram|slack|teams|signal|messenger|skype|outlook|olk|thunderbird|mail|"
                        r"gmail|instagram|twitter|x\.com|reddit|facebook|snapchat|chat", re.I)
+SHOPPING = re.compile(r"checkout|check out|\bcart\b|basket|payment|\border\b|paypal|klarna|swish|\bbank|amazon|ebay|"
+                      r"\bshop|\bstore\b|steam|epic games", re.I)
 RISKY = re.compile(r"\b(?:send|post|publish|tweet|delete|remove|erase|discard|uninstall|buy|purchase|pay|"
                    r"payment|checkout|check out|place order|order now|subscribe|donate|transfer|confirm|"
                    r"sign out|log out|format|empty recycle bin|reset|unfriend|block|report|submit|"
@@ -627,8 +629,11 @@ def wheel(direction: str, clicks: int = 5):
 # --------------------------------------------------------------------------- #
 CONTROL_TYPES = {50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "text box", 50005: "link",
                  50007: "list item", 50011: "menu item", 50013: "option", 50019: "tab", 50024: "tree item",
-                 50031: "split button", 50030: "document", 50020: "text", 50026: "group"}
+                 50031: "split button", 50030: "document", 50020: "text", 50026: "group", 50006: "image"}
 CLICKABLE = [50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50019, 50024, 50031]
+# What's at a spot counts as readable when it's one of these with a name. A whole window, page or group has a name too,
+# but that isn't the name of the button under the mouse.
+READABLE = {CONTROL_TYPES[t] for t in CLICKABLE} | {"text", "image"}
 P_NAME, P_TYPE, P_RECT, P_ENABLED, P_OFFSCREEN, P_PASSWORD, P_VALUE = 30005, 30003, 30001, 30010, 30022, 30019, 30045
 _tls = threading.local()
 
@@ -748,18 +753,33 @@ def focused_info():
         return "", "", False
 
 
-def name_at(x, y) -> str:
-    """The name of whatever is at a spot on the screen ("Send", "Delete"…)."""
-    uia = _uia()
+def thing_at(x, y) -> tuple:
+    """(name, kind) of whatever is at a spot on the screen: ("Send", "button"). ("", "") when it can't be read."""
+    try:
+        uia = _uia()
+    except Exception:
+        return "", ""
     mod = sys.modules.get("comtypes.gen.UIAutomationClient")
     for P in (getattr(mod, "tagPOINT", None), wintypes.POINT):
         if P is None:
             continue
         try:
-            return uia.ElementFromPoint(P(int(x), int(y))).CurrentName or ""
+            el = uia.ElementFromPoint(P(int(x), int(y)))
+            return el.CurrentName or "", CONTROL_TYPES.get(el.CurrentControlType, "")
         except Exception:
             continue
-    return ""
+    return "", ""
+
+
+def window_at(x, y):
+    """The window at a spot on the screen, or None."""
+    try:
+        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+        user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, ctypes.c_uint], wintypes.HWND
+        h = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        return Win(user32.GetAncestor(h, 2) or h) if h else None  # 2: the whole window, not the part under the mouse
+    except Exception:
+        return None
 
 
 def screenshot(rect, marks=(), max_side=1280):
@@ -802,6 +822,7 @@ class Hands:
         self._own_keys_until = 0.0
         self._last_pos = None
         self._typed_ok = (None, 0.0)  # (window, when) the user last said yes to typing into a command window
+        self._blind_ok = set()   # windows where the user said yes to clicking what can't be read, in this task
         self.seen = None         # the window the last list/look was of
         self.items = []          # its numbered controls
         self.shot = None         # (screen rect, image size, scale) of the last screenshot
@@ -811,6 +832,7 @@ class Hands:
         if self.active:
             return
         self.active = True
+        self._blind_ok = set()
         self._stop.clear()
         self.stop_reason = ""
         self._last_pos = cursor() if WINDOWS else None
@@ -943,16 +965,40 @@ class Hands:
         self._check()
         with _DpiAware():
             x, y, c = self._point(target)
-            name = c.name if c else name_at(x, y)
+            name, kind = (c.name, c.kind) if c else thing_at(x, y)
             if name and RISKY.search(name):
                 if not self.confirm(f"Should I click {name[:60]}?"):
                     return f"The user said no, so I didn't click {name[:60]}."
                 self._last_pos = cursor()
+            elif not c and not self._readable(name, kind, x, y) and not self._blind_click_ok(x, y):
+                return "The user said no to clicking something Mirage can't read, so I didn't."
             self._check()
             click_at(x, y, "right" if "right" in how else "left", "double" in how)
             self._settle()
         what = f"{c.kind} \"{c.name[:50]}\"" if c else f"the spot at {target}" + (f" ({name[:40]})" if name else "")
         return f"Clicked {what}. Check the result before saying it's done."
+
+    @staticmethod
+    def _readable(name, kind, x, y) -> bool:
+        """Whether a name is really that of the thing at the spot. Web pages call many buttons "group"; that counts too,
+        unless it's just the window's own title."""
+        if not name or kind not in READABLE | {"group"}:
+            return False
+        w = window_at(x, y) if kind == "group" else None
+        return kind != "group" or bool(w) and _norm(name) not in _norm(w.title)
+
+    def _blind_click_ok(self, x, y) -> bool:
+        """Something without a readable name (Discord, games, drawn buttons) could be Send, Delete or Buy, so the user
+        is asked: once per window in a task, and every time in chats and shops."""
+        w = window_at(x, y) or current()
+        where = f"{w.exe} {w.title}" if w else ""
+        always = not w or MESSAGING.search(where) or SHOPPING.search(where)
+        if not always and w.hwnd in self._blind_ok:
+            return True
+        ok = self._ask(f"I can't read what's at that spot in {(w.app if w else 'this window')[:40]}. Should I click it?")
+        if ok and not always:
+            self._blind_ok.add(w.hwnd)
+        return ok
 
     def type(self, text: str) -> str:
         self.begin()
