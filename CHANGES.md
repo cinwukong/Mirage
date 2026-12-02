@@ -3,6 +3,9 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.9.0
+- Roblox Studio commands (playtest, stop, save, opening your games) and Quick facts are removed. With them gone, everything left under “Part of Mirage” is its core.
+
 ## 3.8.0
 - New skill: Discord. Open DMs and channels, write messages, hear a DM read out, mute, deafen and join voice channels, all in Discord's own window.
 - Before a message is sent, Mirage always asks out loud, with the words and the name Discord shows. Only a clear “yes” sends it.

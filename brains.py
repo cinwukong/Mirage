@@ -186,9 +186,6 @@ class Skills:
                 return f"STOPPED: {s}. Stop now, do nothing else, and tell the user you stopped."
             except ValueError as v:
                 return str(v)
-        if name == "roblox_studio":
-            keys = {"playtest": ("f5",), "stop_playtest": ("shift", "f5"), "save": ("ctrl", "s")}[args["action"]]
-            return sk.studio_key(*keys) or "Done."
         own = e.skillset.run_tool(name, args)  # a skill's tool (open_app comes from App opening)
         return own if own is not None else f"Unknown tool {name}"
 
@@ -200,7 +197,6 @@ TOOL_SPECS = [
                      "when: 'today', 'yesterday', 'this week', 'last week', a weekday, YYYY-MM-DD, or empty for any time.",
      {"query": str, "when": str}),
     ("take_screenshot", "Save a screenshot to the Pictures folder.", {}),
-    ("roblox_studio", "Control Roblox Studio. action: 'playtest', 'stop_playtest' or 'save'.", {"action": str}),
 ]
 
 PC_TOOL_SPECS = [

@@ -101,7 +101,7 @@ migrate_from_app_folder()
 # Config
 # --------------------------------------------------------------------------- #
 # Only for a brand-new install: someone who already uses Mirage keeps what they had
-NEW_INSTALL = {"builtins_off": ["roblox"], "setup_done": False, "seen_version": VERSION}  # no "what's new" on day one
+NEW_INSTALL = {"setup_done": False, "seen_version": VERSION}  # no "what's new" on day one
 
 DEFAULT_CONFIG = {
     "wake_words": ["mirage", "mirages", "my rage", "mirror"],
@@ -138,7 +138,6 @@ DEFAULT_CONFIG = {
     "hologram_style": "orb",             # "orb" or "logo" (the purple headband)
     "subtitles_enabled": True,           # show Mirage's replies as text under the hologram
     "subtitles_show_you": False,         # also show what you said
-    "roblox_games": {},                  # name -> .rbxl file path or place id
     "spotify_playlists": {},             # before 3.3: name -> Spotify link; the Spotify skill takes them over
     "brain": "local",                    # "local" (Mirage's own AI), "claude_code", "api" or "off"
     "local_model": "qwen3.5-9b",         # see local_brain.MODELS
@@ -1916,24 +1915,10 @@ class Engine:
         if reply is not None:
             return say(reply)
 
-        # ---- Roblox Studio ----
-        if on("roblox"):
-            if re.fullmatch(r"(?:start |run |begin )?(?:a )?play ?test(?:ing)?(?: the game| my game)?|test (?:the|my) game", text):
-                return say(sk.studio_key("f5") or "Starting playtest.")
-            if re.fullmatch(r"(?:stop|end|exit) (?:the )?play ?test(?:ing)?", text):
-                return say(sk.studio_key("shift", "f5") or "Stopped.")
-            if re.fullmatch(r"save (?:the |my )?(?:game|place)(?: in studio)?", text):
-                return say(sk.studio_key("ctrl", "s") or "Saved.")
-
-        # ---- "open <a game> in studio"; then, nothing opened it: a skill that would, or the brain ----
+        # ---- nothing opened it: a skill that would, or the brain ----
         m = OPEN_WORDS.match(text)
         if m:
             target = m.group(1).strip()
-            if on("roblox"):
-                game = re.sub(r"^(?:my game|the game|game) |(?: in studio| in roblox studio)$", "", target).strip()
-                reply = sk.open_roblox_game(self.cfg, game)
-                if reply:
-                    return say(reply)
             tip = self.skillset.suggest(text, self.skill_catalog)
             if tip:
                 return say(f"I need the {tip} skill for that. Add it on the Skills page, then ask me again.")
@@ -1951,17 +1936,6 @@ class Engine:
         if on("greetings") and re.fullmatch(r"(hello|hi|hey)( there)?", text):
             return say("Hello. What can I do for you?")
 
-        if on("facts"):
-            m = re.match(r"^(?:who|what) (?:is|was|are|were) (?:a |an |the )?(.+)$", text) or \
-                re.match(r"^(?:tell me about|what do you know about) (.+)$", text)
-            if m and not self.brain.available():
-                try:
-                    fact = sk.wiki_summary(m.group(1))
-                    if fact:
-                        return say(fact)
-                except Exception as e:
-                    log(f"Wikipedia failed: {e}")
-
         tip = self.skillset.suggest(text, self.skill_catalog)
         if tip and not self.brain.available():  # (a brain is told about missing skills and suggests them itself)
             return say(f"The {tip} skill can do that. Add it on the Skills page.")
@@ -1973,11 +1947,9 @@ BUILTIN_GROUPS = [
     ("mirage", "Mirage itself", ["shut down", "show yourself", "mute the mic"]),
     ("memory", "Memory", ["remember that my favourite colour is purple", "forget about my colour", "what do you know about me",
                           "get to know me", "what did we talk about yesterday"]),
-    ("roblox", "Roblox Studio (for game makers)", ["playtest", "stop playtest", "save the game", "open my game obby in studio"]),
     ("time", "Time and date", ["what time is it", "what's the date"]),
     ("quiet", "Quiet mode", ["do not disturb for 2 hours", "quiet mode until 6 pm", "you can talk again"]),
     ("greetings", "Greetings", ["hello"]),
-    ("facts", "Quick facts (when there's no brain)", ["who is Ada Lovelace"]),
 ]
 
 

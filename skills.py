@@ -1,14 +1,9 @@
 """
-Mirage skills: helpers for memory (topics, secrets), reminders, quick facts and
-Roblox Studio helpers. Everything here works without the AI brain; the brain can also use it.
+Mirage's helpers for memory (topics, secrets) and spoken times. Everything here works without the AI brain; the brain
+can also use it.
 """
 
-import json
-import os
 import re
-import threading
-import time
-import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,13 +13,6 @@ STOPWORDS = set("""a an the and or but if of to in on at for with about from by 
 i me my mine you your it its this that these those what which who whom do does did have has had not no
 so than then there here can could would should will just please tell remember note search notes
 find say said know any some""".split())
-
-
-def _http_json(url, timeout=8):
-    import urllib.request
-    req = urllib.request.Request(url, headers={"User-Agent": "Mirage-assistant/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
 
 
 # --------------------------------------------------------------------------- #
@@ -260,72 +248,3 @@ def clean_md(line: str) -> str:
     s = re.sub(r"[*_`>]", "", s)
     s = re.sub(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} — ", "", s)
     return s.strip()
-
-
-# --------------------------------------------------------------------------- #
-# Quick facts (Wikipedia)
-# --------------------------------------------------------------------------- #
-def wiki_summary(topic: str, sentences=2) -> str:
-    q = urllib.parse.quote(topic)
-    found = _http_json(f"https://en.wikipedia.org/w/api.php?action=opensearch&search={q}&limit=1&format=json")
-    titles = found[1] if len(found) > 1 else []
-    if not titles:
-        return ""
-    title = urllib.parse.quote(titles[0].replace(" ", "_"))
-    data = _http_json(f"https://en.wikipedia.org/api/rest_v1/page/summary/{title}")
-    text = data.get("extract", "")
-    parts = re.split(r"(?<=[.!?])\s+", text)
-    return " ".join(parts[:sentences]).strip()
-
-
-# --------------------------------------------------------------------------- #
-# Roblox Studio helpers
-# --------------------------------------------------------------------------- #
-def focus_window(title_part: str) -> bool:
-    try:
-        import pyautogui
-        import pygetwindow as gw
-        wins = [w for w in gw.getAllWindows() if title_part.lower() in (w.title or "").lower()]
-        if not wins:
-            return False
-        w = wins[0]
-        if w.isMinimized:
-            w.restore()
-        pyautogui.press("alt")  # lets Windows hand focus to another window
-        w.activate()
-        time.sleep(0.4)
-        return True
-    except Exception:
-        return False
-
-
-def studio_key(*keys) -> str:
-    if not focus_window("Roblox Studio"):
-        return "Roblox Studio isn't open."
-    import pyautogui
-    pyautogui.hotkey(*keys) if len(keys) > 1 else pyautogui.press(keys[0])
-    return ""
-
-
-def open_roblox_game(cfg: dict, name: str) -> str:
-    import subprocess
-    import webbrowser
-    games = {k.lower(): v for k, v in cfg.get("roblox_games", {}).items()}
-    key = name.lower().strip()
-    if not key:
-        return ""
-    target = games.get(key)
-    if target is None and len(key) >= 3:  # loose match: "open skyline" -> "skyline game"
-        target = next((v for k, v in games.items() if key in k or k in key), None)
-    if target is None:
-        return ""
-    if str(target).isdigit():
-        webbrowser.open(f"https://www.roblox.com/games/{target}")
-        return f"Opening {name} on Roblox."
-    if Path(target).exists():
-        if os.name == "nt":
-            os.startfile(target)
-        else:
-            subprocess.Popen(["xdg-open", target])
-        return f"Opening {name} in Roblox Studio."
-    return f"I couldn't find the file for {name}."

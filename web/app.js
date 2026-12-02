@@ -358,13 +358,8 @@ async function fillChats(ul, q) {
 }
 
 /* ------------------------------------------------------------------ skills */
-/* Mirage's built-in command groups (GLOSSARY: built-in), until a skill takes each one over. */
-const CORE = ["mirage", "memory", "quiet", "time", "greetings", "facts"];
-const SKILL_INFO = {
-  roblox: ["cube", "Playtest, stop and save in Roblox Studio."],
-};
-const SKILL_MORE = {
-};
+/* Mirage's built-in command groups: its core, which works with no skills at all (GLOSSARY: core). */
+const CORE = ["mirage", "memory", "quiet", "time", "greetings"];
 const cleanExample = e => e.replace(/\s*\(.*?\)\s*/g, " ").trim();
 function setBuiltin(id, on) {
   const next = (C().builtins_off || []).filter(x => x !== id);
@@ -481,27 +476,9 @@ function renderSkills() {
   box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "moreH" },
     h("div", { class: "page-head" }, h("h2", { class: "label", id: "moreH" }, "Add more"), h("p", { class: "note-line" }, "Made for Mirage")), more));
 
-  // the built-in groups still inside Mirage, until a skill takes each one over
+  // what Mirage does with no skills at all
   const off = C().builtins_off || [];
-  const groups = (S.builtins || []).filter(g => !CORE.includes(g[0])), core = (S.builtins || []).filter(g => CORE.includes(g[0]));
-  const grid = h("div", { class: "skill-grid" });
-  for (const [id, name, examples] of groups) {
-    const [ic, desc] = SKILL_INFO[id] || ["apps", ""];
-    const isOn = !off.includes(id), extra = SKILL_MORE[id], open = skillsOpen.has(id), moreId = "more-" + id;
-    grid.append(h("article", { class: "card skill" + (isOn ? "" : " off") },
-      h("div", { class: "skill-top" },
-        h("div", { class: "skill-icon" }, icon(ic)),
-        h("div", { class: "skill-text" }, h("h3", {}, name), desc ? h("p", {}, desc) : null,
-          examples.length ? h("p", { class: "try" }, "Try: ", h("q", {}, cleanExample(examples[0]))) : null),
-        toggleEl(isOn, v => setBuiltin(id, v), name)),
-      extra ? h("div", { class: "skill-foot" }, h("span", { class: "state-txt" }, isOn ? "On" : "Off"),
-        h("button", { class: "btn small", "aria-expanded": open ? "true" : "false", "aria-controls": moreId,
-          onclick: () => { open ? skillsOpen.delete(id) : skillsOpen.add(id); renderSkills(); } }, "Settings", icon("chevron"))) : null,
-      extra && open ? h("div", { class: "skill-more", id: moreId }, ...extra()) : null));
-  }
-  box.append(h("section", { class: "mem-section", style: "max-width: none", "aria-labelledby": "builtH" },
-    h("div", { class: "page-head" }, h("h2", { class: "label", id: "builtH" }, "Built in for now"),
-      h("p", { class: "note-line" }, "These move into skills over the next updates.")), grid));
+  const core = (S.builtins || []).filter(g => CORE.includes(g[0]));
   if (core.length) {
     const card = h("div", { class: "card core-list" });
     for (const [id, name, examples] of core)
@@ -683,8 +660,7 @@ function renderShortcuts() {
   const lists = [
     ["websites", "Websites", "“mirage open <name>” opens the site.", "Name", "https://…"],
     ["apps", "Apps", "A program name, the full path to an .exe, or a link like discord:", "Name", "C:\\path\\to\\app.exe"],
-    !(cfg.builtins_off || []).includes("roblox") && ["roblox_games", "Roblox games", "A .rbxl file opens in Studio; a place ID opens its Roblox page.", "Name", "C:\\path\\to\\game.rbxl"],
-  ].filter(Boolean);  // (Spotify playlists: the Spotify skill's own page since 3.3)
+  ];  // (Spotify playlists: the Spotify skill's own page since 3.3)
   const grid = h("div", { class: "names-grid" });
   for (const [key, title, lede, p1, p2] of lists) {
     const dict = key === "apps" ? ((cfg.apps || {})[S.system] || {}) : (cfg[key] || {});
