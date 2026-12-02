@@ -77,7 +77,8 @@ class Forgetting(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.mem = memories.Memories(self.dir / "m.db")
         self.asked, self.answer = [], False
-        self.engine = NS(memory=self.mem, skills=skills, confirm=lambda q: self.asked.append(q) or self.answer)
+        self.engine = NS(memory=self.mem, skills=skills, confirm=lambda q: self.asked.append(q) or self.answer,
+                         unlearn=lambda facts: None)
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -106,6 +107,42 @@ class Forgetting(unittest.TestCase):
         self.mem.remember("The user studies education")
         self.assertEqual(self.forget("my cat"), "I couldn't find that in my memory.")
         self.assertEqual(self.forget("it"), "I couldn't find that in my memory.")
+
+
+class ForgottenStaysForgotten(unittest.TestCase):
+    def test_the_learner_doesnt_read_it_back_from_the_chat(self):
+        import recall
+        d = Path(tempfile.mkdtemp())
+        try:
+            chats, mem = recall.ChatLog(d / "c.db"), memories.Memories(d / "m.db")
+            mem.remember("My sister Emma likes Earl Grey")
+            chats.add("Remember that my sister Emma likes Earl Grey", "Got it. I'll remember that.")
+            chats.add("Remember that Emma lives in Göteborg", "Got it. I'll remember that.")
+            e = NS(memory=mem, skills=skills, chats=chats, confirm=lambda q: True)
+            e.unlearn = lambda facts: mirage.Engine.unlearn(e, facts)
+            self.assertEqual(mirage.Engine.forget(e, "Earl Grey"), "Forgotten.")
+            self.assertEqual([r["you"] for r in chats.pending()], ["Remember that Emma lives in Göteborg"])
+            e.chats = None  # no chat history: nothing to do
+            mirage.Engine.unlearn(e, [{"text": "x"}])
+        finally:
+            del chats
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class Answers(unittest.TestCase):
+    def test_your_answer_to_a_question_is_shown(self):
+        shown, ev, answer = [], threading.Event(), {}
+        e = NS(_confirming=(ev, answer), emit=lambda kind, data: shown.append((kind, data)))
+        self.assertTrue(mirage.Engine._answer(e, "Yes please"))
+        self.assertEqual((shown, answer), ([("heard", "Yes please")], {"said": "Yes please"}))
+
+    def test_a_reply_belongs_to_the_command_being_handled(self):
+        v = PrivateWords.voice(self)
+        v.say("Your pasta timer is done.")  # rang on its own, while a command was being handled
+        self.assertIsNone(v.engine._last_reply)
+        t = threading.Thread(target=lambda: v.say("It's 15:50."), name="mirage-worker")
+        t.start(), t.join()
+        self.assertEqual(v.engine._last_reply, "It's 15:50.")
 
 
 class DeadMicrophone(unittest.TestCase):

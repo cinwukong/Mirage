@@ -444,7 +444,7 @@ function skillCard(sk) {
 function removeRows(sk) {
   const remove = keep => api().skill_remove(sk.id, keep).then(r => { afterSkills(r); if (!r.error) toast(sk.name + " removed."); });
   if (!sk.owns) return [h("div", { class: "line-row" }, h("span"), sureBtn("Remove skill", "Click again to remove", () => remove(false)))];
-  return [h("p", { class: "note-line" }, sk.name + " keeps " + sk.owns + ". Keep them for if you add it again, or delete them too."),
+  return [h("p", { class: "note-line" }, sk.name + " keeps " + sk.owns + ". You can keep them in case you add it again, or delete them too."),
     h("div", { class: "line-row" }, h("span"), h("div", { class: "head-actions" },
       sureBtn("Remove, keep my data", "Click again to remove", () => remove(true)),
       sureBtn("Remove and delete my data", "Click again to delete", () => remove(false))))];

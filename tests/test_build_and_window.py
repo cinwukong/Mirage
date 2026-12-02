@@ -93,6 +93,15 @@ class RemovingASkill(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
+    def test_a_damaged_record_doesnt_break_the_catalog(self):
+        import json
+        for text in ("[]", "null", "{broken", '"x"'):
+            (self.dir / "calendar" / "installed.json").write_text(text)
+            store = skillstore.Store(self.dir, lambda u: json.dumps({"skills": [{"id": "calendar", "version": "1"}]}).encode(),
+                                     "https://x/", "9")
+            self.assertEqual(store.installed(), {}, text)
+            self.assertEqual(store.catalog()[0]["installed"], None, text)
+
     def test_your_data_can_stay(self):
         self.store.remove("calendar", keep_data=True)
         self.assertFalse((self.dir / "calendar").exists())

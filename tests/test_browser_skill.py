@@ -115,6 +115,14 @@ class BrowserTest(unittest.TestCase):
         self.say("open github.com/cinwukong/mirage")  # you said it yourself
         self.assertEqual(self.m.asked, [])
 
+    def test_the_brain_knows_it_doesnt_see_search_results(self):
+        about = dict((t[0], t[1]) for t in self.skill.tools())
+        self.assertIn("don't see", about["web_search"])
+        self.assertIn("asks", about["web_search"])  # only when the user asks for a search
+        self.assertIn("can't see", self.skill.run_tool("web_search", {"query": "type 2 diabetes"}))
+        self.say("search for cheap headphones")
+        self.assertEqual(self.skill.claim("search for cheap headphones")[1](), "Searching for cheap headphones.")
+
     def test_the_brain_can_use_the_web(self):
         names = [t[0] for t in self.skill.tools()]
         self.assertEqual(names, ["open_website", "web_search", "play_youtube", "media_control"])

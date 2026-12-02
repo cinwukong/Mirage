@@ -338,7 +338,9 @@ class Bridge:
             e.emit("memory_changed")
             return {"message": "Remembered."}
         if kind == "forget":
+            gone = [f for f in mem.facts(None) if f["id"] == int(payload)]
             mem.delete_fact(int(payload))
+            e.unlearn(gone)
             return {}
         if kind == "clear_chats":
             if e.chats:

@@ -179,7 +179,6 @@ class Nudger:
         self.log = log
         self.path = Path(state_path) if state_path else None
         self.said = {}            # nudge key -> date it was said
-        self.last_todo_day = ""
         self.active_since = None  # start of the current stretch at the PC (for break reminders)
         self.last_break = 0.0
         self.last_nudge = 0.0     # nudges are spaced out, so a busy day isn't a stream of them
@@ -190,7 +189,6 @@ class Nudger:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8")) if self.path and self.path.exists() else {}
             self.said = data.get("said", {})
-            self.last_todo_day = data.get("last_todo_day", "")
         except Exception:
             self.said = {}
 
@@ -201,7 +199,7 @@ class Nudger:
         self.said = {k: v for k, v in self.said.items() if v >= cutoff}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"said": self.said, "last_todo_day": self.last_todo_day}), encoding="utf-8")
+            self.path.write_text(json.dumps({"said": self.said}), encoding="utf-8")
         except Exception as ex:
             self.log(f"Couldn't save nudge state: {ex}")
 

@@ -50,7 +50,7 @@
     {
       "id": "browser",
       "name": "Browser",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "min_mirage": "3.10.0",
       "summary": "Searches the web, opens sites, plays YouTube, works your tabs, and pauses or skips what plays in the browser.",
       "try": "search for cheap headphones",
@@ -90,20 +90,20 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "2bba6d415c262f24d530d9a291b526afea1a61ce6c1f86919955a3363ee52ef0",
+          "sha256": "d0784220f718696aa90ab76be8b98a36b6854ae45158755258ff36600766182f",
           "size": 724
         },
         {
           "path": "skill.py",
-          "sha256": "3d1bc544d5eef6b3144aba8495bcebd924f3164dbfd5eba7ad8d31480bea3d99",
-          "size": 9044
+          "sha256": "642f776a353bf5178cf762b75dbaa12c2125dc709825367c27532713366e76de",
+          "size": 9395
         }
       ]
     },
     {
       "id": "calendar",
       "name": "Calendar",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "min_mirage": "3.7.0",
       "summary": "Timers (named, listed, cancelled, kept through a restart), reminders at a time or on a weekday like “friday at 3”, and your to-do list.",
       "try": "remind me friday at 3 to call mom",
@@ -143,13 +143,13 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "7e8b7b60155a0c176fe8a57d7ae455fdb12ad2f94bf8be4a7143ea141c29f441",
+          "sha256": "954818e534ef754053383b3230f0ccfb2d00668f9509c7665c470f6b47221d5b",
           "size": 897
         },
         {
           "path": "skill.py",
-          "sha256": "54faf9783a292bc067feae72fee81359281c7bdc08fdcb332af52f6dcc6abd3a",
-          "size": 28723
+          "sha256": "84d5013615e2a033d7d2b45e8ed43b998c5130068c68e17da332b5e4517e89f0",
+          "size": 28874
         }
       ]
     },

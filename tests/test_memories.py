@@ -59,6 +59,17 @@ class Facts(unittest.TestCase):
         self.assertTrue(self.m.delete_fact(self.m.facts()[0]["id"]))
         self.assertEqual(self.m.facts(), [])
 
+    def test_a_correction_that_is_refused_keeps_the_old_fact(self):
+        import recall
+        self.m.remember("The user's locker is number 12")
+        old = self.m.facts()[0]
+        self.assertFalse(self.m.replace_fact(old["id"], "The user's password is hunter2"))
+        self.assertEqual([f["text"] for f in self.m.facts()], ["The user's locker is number 12"])
+        saved = recall.save_facts(self.m, [{"topic": "Me", "fact": "The user's password is hunter2", "replaces": ""},
+                                           {"topic": "Me", "fact": "The user's password is hunter2",
+                                            "replaces": "The user's locker is number 12"}], log=lambda m: None)
+        self.assertEqual((saved, len(self.m.facts())), ([], 1))
+
     def test_a_correction_replaces_the_old_fact(self):
         self.m.remember("The user's favourite colour is purple", noticed=True)
         old = self.m.find_fact("favourite colour purple", 0.5)

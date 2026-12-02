@@ -219,6 +219,8 @@ class CalendarTest(unittest.TestCase):
         p = self.skill.page("reminders")
         self.assertEqual([(i["title"], i["sub"]) for i in p["items"]],
                          [("Pasta timer", "Ends at 10:05"), ("Stretch", "At 17:00")])
+        p = self.skill.action("add_reminder", {"text": "Friday at 3 to see Dr Olsson"})
+        self.assertIn("See Dr Olsson", [i["title"] for i in p["items"]])
         p = self.skill.action("add_reminder", {"text": "friday at 3 to call mom"})
         self.assertIn(("Call mom", "On Friday at 15:00"), [(i["title"], i["sub"]) for i in p["items"]])
         self.assertIn("Add a time", self.skill.action("add_reminder", {"text": "call mom"}))

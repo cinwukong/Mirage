@@ -3,6 +3,14 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.10.1
+- The brain no longer says it set a timer (or did anything else) when the skill for it isn’t added or is switched off. Mirage tells you which skill you need.
+- The brain knows it can’t see the web: it says so, offers to open a search, and doesn’t claim to have read results.
+- Something you forgot stays forgotten: Mirage doesn’t pick it up again from the chat it came from.
+- “And in London?” after asking a skill something now makes sense to the brain.
+- Your spoken or typed answer to a question shows in the conversation, and reminders added on Calendar’s page keep their capitals.
+- Small fixes: a skill’s question survives a reload, names with å, ä and ö are matched properly, and a correction that’s refused doesn’t lose the old memory.
+
 ## 3.10.0
 - Capitals stay: names in memories, to-dos, reminders, Discord messages and questions to the brain are kept as you said them.
 - Checking for updates no longer runs into GitHub’s limit, and Install update can’t run twice.

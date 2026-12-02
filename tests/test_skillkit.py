@@ -295,6 +295,40 @@ class SkillSetTest(unittest.TestCase):
         s.load()
         self.assertIsNone(s._now.helpers["calendar"].settings.get("n"))
 
+    def test_a_question_survives_a_reload(self):
+        add_skill(self.dir, "apps", """
+            class Skill:
+                def __init__(self, m):
+                    self.m = m
+                def claim(self, text):
+                    if text == "ask":
+                        return 2, lambda: self.m.ask("What?", lambda t: "you said " + t)
+        """)
+        s = self.skills()
+        s.handle("ask")
+        s.load()  # another skill was added meanwhile
+        self.assertTrue(s.waiting())
+        self.assertEqual(s.handle("yes"), "you said yes")
+        s.handle("ask")
+        shutil.rmtree(self.dir / "apps")
+        s.load()  # the one that asked was removed
+        self.assertFalse(s.waiting())
+
+    def test_what_a_command_needs_is_told_for_certain_when_its_one_of_the_skills_phrases(self):
+        about = {"name": "Calendar", "suggest_for": [r"\btimers?\b"], "phrases": ["set a timer for <time>", "remind me <when> to <what>"]}
+        catalog = [dict(about, id="calendar")]
+        s = self.skills()
+        for said in ("set a timer for 1 minute", "please set a timer for 1 minute", "Remind me tomorrow at 9 to call Mom"):
+            self.assertEqual(s.needs(said, catalog), ("Calendar", "add", True), said)
+        self.assertEqual(s.needs("what's a good egg timer to buy", catalog), ("Calendar", "add", False))
+        self.assertIsNone(s.needs("tell me a joke", catalog))
+        add_skill(self.dir, "calendar", CLAIMER.format(verb="remind", score=1, sid="calendar"), **about)
+        self.assertIsNone(self.skills().needs("set a timer for 1 minute", catalog))  # it's on
+        off = skillkit.SkillSet(self.store, self.env, off=lambda: {"calendar"})
+        off.load()
+        self.assertEqual(off.needs("set a timer for 1 minute", catalog), ("Calendar", "switch on", True))
+        self.assertEqual(off.needs("set a timer for 1 minute", []), ("Calendar", "switch on", True))  # offline too
+
     def test_a_skill_says_what_of_yours_it_keeps(self):
         add_skill(self.dir, "calendar", CLAIMER.format(verb="remind", score=1, sid="calendar"), owns="your to-dos")
         self.assertEqual(self.skills().info()[0]["owns"], "your to-dos")

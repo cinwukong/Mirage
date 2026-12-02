@@ -15,6 +15,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -35,10 +36,16 @@ class ChatLog:
                        "learned INTEGER DEFAULT 0)")
             db.execute("CREATE INDEX IF NOT EXISTS chats_t ON chats(t)")
 
+    @contextmanager
     def _db(self):
+        """A connection that commits and closes when the block ends."""
         db = sqlite3.connect(str(self.path), timeout=10)
-        db.row_factory = sqlite3.Row
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            yield db
+            db.commit()
+        finally:
+            db.close()
 
     def add(self, you: str, mirage: str):
         you, mirage = self.redact(you or "").strip(), self.redact(mirage or "").strip()
@@ -241,15 +248,15 @@ def save_facts(memory, facts, log=print, sensitive=None, noticed=True) -> list:
             continue
         old = memory.find_fact(f["replaces"], 0.5) if f.get("replaces") else None
         if old:
-            memory.replace_fact(old["id"], text, f["topic"], noticed)
-            log(f"Memory: corrected {old['text']!r} -> {text!r}")
-            saved.append(text)
+            if memory.replace_fact(old["id"], text, f["topic"], noticed):
+                log(f"Memory: corrected {old['text']!r} -> {text!r}")
+                saved.append(text)
             continue
         if memory.find_fact(text, 0.7):
             continue  # already known
         if memory.remember(text, f["topic"], noticed):
             log(f"Memory: {'noticed' if noticed else 'saved'} {text!r} ({f['topic']})")
-        saved.append(text)
+            saved.append(text)
     return saved
 
 

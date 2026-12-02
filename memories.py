@@ -9,6 +9,7 @@ vault). import_notes() brings them in once; the notes themselves are left where 
 import re
 import sqlite3
 import threading
+import unicodedata
 import time
 from contextlib import contextmanager
 from datetime import datetime
@@ -26,7 +27,8 @@ def _skills():
 def _words(text: str) -> list:
     """The words of a text that carry meaning (no "the", "my", "please"...)."""
     sk = _skills()
-    return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in sk.STOPWORDS]
+    return [w for w in re.findall(r"[^\W_]+(?:'[^\W_]+)*", unicodedata.normalize("NFC", text or "").lower())
+            if w not in sk.STOPWORDS]
 
 
 def _keys(text: str, drop_short=True) -> set:
@@ -177,9 +179,18 @@ class Memories:
         return best if best_score >= cutoff else None
 
     def replace_fact(self, old_id: int, fact: str, topic=None, noticed=True) -> bool:
-        """A correction: the old fact goes, the new one is kept."""
-        self.delete_fact(old_id)
-        return self.remember(fact, topic, noticed)
+        """A correction: the new fact is kept and the old one goes. If the new one is refused, the old one stays."""
+        added = self._add_fact(fact, topic, noticed)
+        if added == REFUSED:
+            return False
+        if not (added == KNOWN and _norm(fact).lower() == self._text(old_id).lower()):  # (the same words: it's the old one)
+            self.delete_fact(old_id)
+        return True
+
+    def _text(self, fact_id) -> str:
+        with self._db() as db:
+            r = db.execute("SELECT text FROM facts WHERE id = ?", (int(fact_id),)).fetchone()
+        return r["text"] if r else ""
 
     def delete_fact(self, fact_id) -> bool:
         with self._db() as db:

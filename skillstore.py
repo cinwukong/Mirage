@@ -67,9 +67,11 @@ class Store:
             rec = d / RECORD
             if d.is_dir() and ID.fullmatch(d.name) and rec.is_file():
                 try:
-                    out[d.name] = json.loads(rec.read_text(encoding="utf-8"))
+                    record = json.loads(rec.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
+                if isinstance(record, dict):  # (anything else is damaged: the skill can be added again)
+                    out[d.name] = record
         return out
 
     def _index(self) -> list:

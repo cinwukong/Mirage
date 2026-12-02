@@ -313,7 +313,10 @@ class SkillSet:
             except Exception as e:
                 new.problems[sid] = f"{type(e).__name__}: {e}"
                 self.env.log(f"Skill {sid} couldn't load: {e}")
-        self._now, self._pending = new, None
+        asked = self._pending
+        if asked and asked[0] and asked[0] not in new.skills:
+            asked = None  # the skill that asked is gone
+        self._now, self._pending = new, asked
 
     def unload(self):
         old, self._now, self._pending = self._now, _Loaded(), None
@@ -363,10 +366,10 @@ class SkillSet:
         now = self._now
         self._said = " ".join(str(text or "").split())
         t = self._said.lower()
-        if self.waiting():
-            sid, on_answer, _ = self._pending
+        asked = self._pending if self.waiting() else None  # (skills may be reloaded at any moment)
+        if asked:
             self._pending = None
-            return self._safe(now, sid, on_answer, t)
+            return self._safe(now, asked[0], asked[1], t)
         claims = []
         for sid, _, sk in self._active(now):
             try:
@@ -472,6 +475,29 @@ class SkillSet:
                 except re.error:
                     continue
         return None
+
+    def needs(self, text, catalog):
+        """(a skill's name, "add" or "switch on", sure) when this is something for a skill you don't have or switched off;
+        sure: it's one of the skill's own phrases, like "set a timer for <time>". None when it isn't."""
+        t = " ".join(str(text or "").lower().split())
+        t = re.sub(r"^please ", "", t)
+        here = self.store.installed()
+        found = None
+        rows = [(s, "add") for s in catalog or [] if s.get("id") not in here]
+        rows += [(self._manifest(sid, rec), "switch on") for sid, rec in here.items() if sid not in self._now.skills]
+        for m, how in rows:
+            name = str(m.get("name") or m.get("id"))
+            for p in m.get("phrases") or []:
+                parts = [re.escape(x.lower()) for x in re.split(r"<[^>]*>", str(p))]
+                if re.fullmatch(".+".join(parts), t):
+                    return name, how, True
+            for pattern in m.get("suggest_for") or []:
+                try:
+                    if re.search(pattern, t):
+                        found = found or (name, how, False)
+                except re.error:
+                    continue
+        return found
 
     # ---- the Skills screen ----
     def info(self) -> list:

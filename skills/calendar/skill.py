@@ -413,10 +413,12 @@ class Skill:
         return f"Cancelled the {x['label']} timer." if x.get("label") else "Cancelled your timer."
 
     # ---- reminders ----
-    def _what(self, rest):
+    def _what(self, rest, typed=""):
         what = re.sub(r"^.*?\bremind me\b\s*", "", rest)
         what = re.sub(r"^(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
-        return re.sub(r"\bmy\b", "your", self._said(what), flags=re.I)
+        i = typed.lower().find(what)
+        what = typed[i:i + len(what)] if i >= 0 else self._said(what)  # with your capitals
+        return re.sub(r"\bmy\b", "your", what, flags=re.I)
 
     def remind_from_words(self, text):
         text = REMIND_WORDS.sub("remind me", text)  # "set a reminder for 5 pm to …"
@@ -555,7 +557,7 @@ class Skill:
             when, rest = parse_when("remind me " + text, self.now())
             if when is None:
                 return "Add a time, like “in 20 minutes to stretch” or “friday at 3 to call mom”."
-            self.add_reminder(when, self._what(rest))
+            self.add_reminder(when, self._what(rest, " ".join(text.split())))
             return self.page("reminders")
         if name == "remove_reminder":
             key = str(payload.get("key", ""))

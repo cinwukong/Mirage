@@ -160,7 +160,8 @@ class Skill:
     # ---- for the brain ----
     def tools(self):
         return [("open_website", "Open a website by its address (like github.com) in the browser.", {"site": str}),
-                ("web_search", "Search the web with Google in the browser.", {"query": str}),
+                ("web_search", "Open a Google search in the user's browser for them to read. You don't see the results. Only "
+                 "when the user asks to search or look something up on the web; answer questions yourself.", {"query": str}),
                 ("play_youtube", "Play a video or song on YouTube (Spotify, when added, has its own tool).", {"query": str}),
                 ("media_control", "Media keys for what's playing: " + ", ".join(ACTIONS) + ".", {"action": str})]
 
@@ -176,7 +177,9 @@ class Skill:
             self.open_site(site)
             return f"Opened {site}."
         if name == "web_search":
-            return self.search(str(args.get("query", "")))
+            self.search(str(args.get("query", "")))
+            return ("The search is open in the user's browser. You can't see the results, so don't say what they are or that "
+                    "you found anything: just say the search is open.")
         if name == "play_youtube":
             return self.youtube(str(args.get("query", "")))
         action = str(args.get("action", "")).strip().lower()

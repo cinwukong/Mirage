@@ -1,7 +1,7 @@
 {
   "id": "calendar",
   "name": "Calendar",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "min_mirage": "3.7.0",
   "summary": "Timers (named, listed, cancelled, kept through a restart), reminders at a time or on a weekday like “friday at 3”, and your to-do list.",
   "try": "remind me friday at 3 to call mom",

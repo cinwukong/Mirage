@@ -713,8 +713,8 @@ class Voice:
             return
         log("MIRAGE: (read something private)" if private else f"MIRAGE: {text}")
         if show:
-            if not private:
-                self.engine._last_reply = text
+            if not private and threading.current_thread().name == "mirage-worker":
+                self.engine._last_reply = text  # (an alarm that rings meanwhile isn't this command's reply)
             self.engine.emit("reply", text)
         if threading.current_thread().name == "mirage-worker" and self._hushed == self.engine._cmd_n:
             return  # you cut this reply off; don't carry on with the rest of it
@@ -746,12 +746,11 @@ class Actions:
             log(f"pyautogui unavailable: {e}")
             return None
 
-    def open_own(self, name: str, sites=True) -> str:
-        """One of your own names from the Shortcuts page: an app started exactly as you entered it, or a website
-        (sites=False when the "Open websites" group is off). "" when it isn't one of yours, so skills (App opening)
-        and the rest get the command."""
+    def open_own(self, name: str) -> str:
+        """One of your own names from the Shortcuts page: an app started exactly as you entered it, or a website. ""
+        when it isn't one of yours, so skills (App opening) and the rest get the command."""
         key = name.lower().strip()
-        sites = {k.lower(): v for k, v in (self.cfg.get("websites") or {}).items()} if sites else {}
+        sites = {k.lower(): v for k, v in (self.cfg.get("websites") or {}).items()}
         if key in sites:
             webbrowser.open(sites[key])
             return f"Opening {name}."
@@ -1351,6 +1350,7 @@ class Engine:
         if not pending:
             return False
         ev, answer = pending
+        self.emit("heard", text)  # shown in the conversation like anything else you say
         answer["said"] = text
         ev.set()
         return True
@@ -1367,7 +1367,22 @@ class Engine:
                 return "Okay, I kept them."
         for f in hits:
             self.memory.delete_fact(f["id"])
+        self.unlearn(hits)
         return "Forgotten."
+
+    def unlearn(self, facts):
+        """The learner reads recent chats: the ones these forgotten facts came from are left out, or it would find them
+        again and save them."""
+        if not self.chats:
+            return
+        import memories
+        wanted = [memories._keys(f["text"], drop_short=False) for f in facts]
+        ids = []
+        for r in self.chats.pending(500):
+            said = memories._keys(f"{r['you']} {r['mirage']}", drop_short=False)
+            if any(k and len(k & said) >= 0.6 * len(k) for k in wanted):
+                ids.append(r["id"])
+        self.chats.mark_learned(ids)
 
     # ---- speaking up on its own ----
     def _presence_loop(self):
@@ -2072,9 +2087,9 @@ class Engine:
         m = OPEN_WORDS.match(text)
         if m:
             target = m.group(1).strip()
-            tip = self.skillset.suggest(text, self.skill_catalog)
-            if tip:
-                return say(f"I need the {tip} skill for that. Add it on the Skills page, then ask me again.")
+            need = self.skillset.needs(text, self.skill_catalog)
+            if need:
+                return say(self.needs_skill(need))
             if not self.brain.available():
                 return say(f"I couldn't find {target} on this PC.")
 
@@ -2089,10 +2104,22 @@ class Engine:
         if on("greetings") and re.fullmatch(r"(hello|hi|hey)( there)?", text):
             return say("Hello. What can I do for you?")
 
-        tip = self.skillset.suggest(text, self.skill_catalog)
-        if tip and not self.brain.available():  # (a brain is told about missing skills and suggests them itself)
-            return say(f"The {tip} skill can do that. Add it on the Skills page.")
+        need = self.skillset.needs(text, self.skill_catalog)
+        if need and (need[2] or not self.brain.available()):
+            return say(self.needs_skill(need))
+        if need:  # told with the question itself: the brain would rather say "done" than that it can't
+            return say(self.brain.ask(
+                f"{original}\n\n(Note from Mirage, not from the user: the skill called \"{need[0]}\" does things like this, but "
+                f"the user has to {need[1]} it on the Skills page first. If this asks you to do such a thing, you can't and "
+                f"nothing happens: say so in one sentence, with that name. If it's only a question, just answer it.)"))
         say(self.brain.ask(original))
+
+    @staticmethod
+    def needs_skill(need) -> str:
+        name, how, _ = need
+        if how == "add":
+            return f"I need the {name} skill for that. Add it on the Skills page, then ask me again."
+        return f"The {name} skill is switched off. Switch it on on the Skills page, then ask me again."
 
 
 # Built-in command groups, shown on the Shortcuts page where each can be turned off
