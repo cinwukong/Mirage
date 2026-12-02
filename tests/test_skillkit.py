@@ -32,6 +32,33 @@ class Skill:
 """
 
 
+class Window:
+    """An app's window, as Mirage hands it to a session."""
+    def __init__(self):
+        self.did, self.in_front = [], True
+
+    def front(self):
+        return self.in_front
+
+    def keys(self, combo):
+        self.did.append(("keys", combo))
+
+    def type(self, text):
+        self.did.append(("type", text))
+
+    def title(self):
+        return "a title"
+
+    def picture(self):
+        return "a picture"
+
+    def look(self, question):
+        return "an answer"
+
+    def done(self, stay):
+        self.did.append(("done", stay))
+
+
 class Env:
     """What Mirage gives skills, recorded."""
     def __init__(self):
@@ -68,6 +95,18 @@ class Env:
     def press_in(self, app, keys):
         self.pressed.append((app, keys))
         return True
+
+    window = None
+    private = []
+
+    def say_private(self, text):
+        self.private.append(text)
+
+    def is_open(self, app):
+        return self.window is not None
+
+    def work_in(self, app):
+        return self.window
 
     rang = []
     taken = []
@@ -154,6 +193,62 @@ class SkillSetTest(unittest.TestCase):
         self.skills()
         saved = self.dir / "_data" / "spotify" / "settings.json"
         self.assertFalse(saved.exists() and "sk-secret" in saved.read_text(encoding="utf-8"))
+
+    def window_helpers(self):
+        add_skill(self.dir, "discord", CLAIMER.format(verb="dm", score=1, sid="discord"), apps=["discord.exe"])
+        self.env.window = Window()
+        return self.skills()._now.helpers["discord"], self.env.window
+
+    def test_working_in_the_skills_own_window(self):
+        h, w = self.window_helpers()
+        with h.work_in("Discord.exe") as s:
+            s.keys("ctrl+k")
+            s.type("@bob")
+            self.assertEqual(s.title(), "a title")
+        self.assertEqual(w.did, [("keys", "ctrl+k"), ("type", "@bob"), ("done", False)])
+        with h.work_in("discord.exe", stay=True):
+            pass
+        self.assertEqual(w.did[-1], ("done", True))
+        self.assertTrue(h.is_open("discord.exe"))
+        for bad in ("notepad.exe", "", "discord.exe --x"):
+            with self.assertRaises(ValueError):
+                with h.work_in(bad):
+                    pass
+            with self.assertRaises(ValueError):
+                h.is_open(bad)
+        self.env.window = None
+        with h.work_in("discord.exe") as s:
+            self.assertIsNone(s)  # not open
+
+    def test_a_window_session_only_types_plain_single_lines(self):
+        h, w = self.window_helpers()
+        with h.work_in("discord.exe") as s:
+            for bad in ("two\nlines", "tab\there", "bell\x07", "a\u2028b", "x" * 501, ""):
+                with self.assertRaises(ValueError):
+                    s.type(bad)
+            for bad in ("win+r", "ctrl+", "ctrl+shift+alt+k+l+m"):
+                with self.assertRaises(ValueError):
+                    s.keys(bad)
+        self.assertEqual(w.did, [("done", False)])
+
+    def test_nothing_reaches_another_window(self):
+        h, w = self.window_helpers()
+        with self.assertRaises(skillkit.AppGone):
+            with h.work_in("discord.exe") as s:
+                w.in_front = False
+                s.type("hello")
+        self.assertEqual(w.did, [("done", False)])  # put back, whatever happened
+        w.in_front = True
+        with h.work_in("discord.exe") as s:
+            w.in_front = False
+            for call in (lambda: s.keys("enter"), s.title, s.picture, lambda: s.look("what?")):
+                self.assertRaises(skillkit.AppGone, call)
+
+    def test_something_private_is_said_without_being_kept(self):
+        h, _ = self.window_helpers()
+        self.env.private = []
+        h.say_private("bob says hi")
+        self.assertEqual((self.env.private, self.env.said), (["bob says hi"], []))
 
     def test_a_skill_can_ring_an_alarm(self):
         add_skill(self.dir, "calendar", CLAIMER.format(verb="remind", score=1, sid="calendar"))

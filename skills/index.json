@@ -153,6 +153,50 @@
       ]
     },
     {
+      "id": "discord",
+      "name": "Discord",
+      "version": "1.0.0",
+      "min_mirage": "3.8.0",
+      "summary": "Opens DMs and channels, writes messages (it always asks out loud before sending), reads a DM when you ask, mutes, deafens and joins voice channels. Uses Discord's own shortcuts on your screen, never your account behind it.",
+      "try": "open my dms with … on discord",
+      "icon": "chat",
+      "names": [
+        "discord"
+      ],
+      "apps": [
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe"
+      ],
+      "phrases": [
+        "open my dms with <name>",
+        "go to the <channel> channel on discord",
+        "message <name> on discord saying <words>",
+        "read my messages from <name> on discord",
+        "mute me on discord",
+        "deafen me",
+        "join the <channel> voice channel",
+        "type <words> in discord"
+      ],
+      "suggest_for": [
+        "\\b(?:on|in) discord\\b",
+        "^(?:un)?deafen\\b",
+        "\\bdms? with\\b"
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "2788932cc3a9d25de793b343b87f4ca8282691a487f91fa5c422070a6a27c069",
+          "size": 864
+        },
+        {
+          "path": "skill.py",
+          "sha256": "7533eb95d40b39eabe00cdd6d00a1aec6782449057cffac24f6001de5ec7a4ee",
+          "size": 13707
+        }
+      ]
+    },
+    {
       "id": "screen",
       "name": "Screen control",
       "version": "1.0.0",

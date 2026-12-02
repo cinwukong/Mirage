@@ -52,7 +52,7 @@ _Avoid_: handler, winner
 
 **Helpers**:
 The fixed set of things Mirage lets a skill do: talk, ask you something, start an app, open a link, press a media
-key or keys in its own app, use the screen and windows (Screen control only), let the brain pick from a list, keep its settings and write to the log.
+key or keys in its own app, work in its own app's window, use the screen and windows (Screen control only), let the brain pick from a list, keep its settings and write to the log.
 _Avoid_: SDK, API
 
 **Tool**:

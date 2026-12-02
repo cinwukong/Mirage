@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.8.0
+- New skill: Discord. Open DMs and channels, write messages, hear a DM read out, mute, deafen and join voice channels, all in Discord's own window.
+- Before a message is sent, Mirage always asks out loud, with the words and the name Discord shows. Only a clear “yes” sends it.
+- A DM is only read when you ask, and it isn't kept: not in the log, the chat history or the brain's memory.
+
 ## 3.7.0
 - New skill: Calendar. Timers now have names (“set a pasta timer for 10 minutes”), tell you how long is left, can be cancelled, and keep running through a restart.
 - Reminders on a weekday: “remind me friday at 3 to call mom”. If you leave out when, Mirage asks.

@@ -595,13 +595,15 @@ class Voice:
                 engine.emit("system", f"My voice had a problem ({e}), so I'm using the Windows voice for now.")
             return False
 
-    def say(self, text: str, show: bool = True, force: bool = False):
-        """force: speak even when replies are set to subtitles only (for "play a test sentence")."""
+    def say(self, text: str, show: bool = True, force: bool = False, private: bool = False):
+        """force: speak even when replies are set to subtitles only (for "play a test sentence").
+        private: someone else's words (a message you asked to hear): not in the log or the chat history."""
         if not text:
             return
-        log(f"MIRAGE: {text}")
+        log("MIRAGE: (read something private)" if private else f"MIRAGE: {text}")
         if show:
-            self.engine._last_reply = text
+            if not private:
+                self.engine._last_reply = text
             self.engine.emit("reply", text)
         if threading.current_thread().name == "mirage-worker" and self._hushed == self.engine._cmd_n:
             return  # you cut this reply off; don't carry on with the rest of it
@@ -779,6 +781,52 @@ def skills_url(cfg) -> str:
     return f"https://raw.githubusercontent.com/{updater.repo(cfg)}/main/skills/"
 
 
+class AppWindow:
+    """The window a skill works in (skillkit.AppSession checks what it asks for, and that this is still in front)."""
+
+    def __init__(self, engine: "Engine", win, before):
+        self.e, self.w, self.before = engine, win, before
+
+    def front(self):
+        return self.e.pc.user32.GetForegroundWindow() == self.w.hwnd
+
+    def title(self):
+        return self.e.pc.Win(self.w.hwnd).title
+
+    def keys(self, combo):
+        self.e.pc.keys(combo)
+
+    def type(self, text):
+        pc = self.e.pc
+        if pc.focused_info()[2]:
+            raise ValueError("That's a password box.")
+        try:
+            pc.type_unicode(text, stop=lambda: not self.front())  # another window in front: it stops mid-word
+        except pc.Stopped:
+            import skillkit
+            raise skillkit.AppGone("another window came in front") from None
+
+    def _box(self):
+        r = self.e.pc._rect(self.w.hwnd)
+        return r.left, r.top, r.right, r.bottom
+
+    def picture(self):
+        from PIL import ImageGrab
+        with self.e.pc._DpiAware():
+            return ImageGrab.grab(bbox=self._box(), all_screens=True).convert("RGB")
+
+    def look(self, question):
+        self.e.glow_briefly()
+        with self.e.pc._DpiAware():
+            data, _, _ = self.e.pc.screenshot(self._box(), max_side=1280)
+        return brains.read_picture(self.e, question, data)
+
+    def done(self, stay):
+        # put back the window you were using, unless you've already gone to another one yourself
+        if not stay and self.before is not None and self.before.hwnd != self.w.hwnd and self.front():
+            self.e.pc.focus(self.before)
+
+
 class SkillEnv:
     """What Mirage gives skills; skillkit.Helpers checks a skill's requests before they get here."""
 
@@ -840,6 +888,28 @@ class SkillEnv:
     def media(self, action):
         self.e.actions.media(action)
 
+    def say_private(self, text):
+        self.e.voice.say(text, private=True)
+
+    def _windows(self, exe):
+        pc = self.e.pc
+        return [w for w in pc.app_windows() if (w.exe + ".exe") == exe] if pc.WINDOWS else []
+
+    def is_open(self, exe):
+        return bool(self._windows(exe))
+
+    def work_in(self, exe):
+        """That app's window, brought in front (skillkit.Helpers.work_in), or None when it isn't open."""
+        wins = self._windows(exe)
+        if not wins:
+            return None
+        before = self.e.pc.current()
+        if not self.e.pc.focus(wins[0]):
+            import skillkit
+            raise skillkit.AppGone("its window wouldn't come in front")
+        time.sleep(0.3)
+        return AppWindow(self.e, wins[0], before)
+
     def press_in(self, exe, keys):
         """Bring that app's window forward, press the keys, and put back the window you were using."""
         pc = self.e.pc
@@ -853,6 +923,8 @@ class SkillEnv:
             if not pc.focus(wins[0]):
                 return False
             time.sleep(0.15)
+            if pc.user32.GetForegroundWindow() != wins[0].hwnd:
+                return False  # another window came in front meanwhile: the keys aren't for that one
             pc.keys(keys)
             time.sleep(0.1)
             return True

@@ -21,14 +21,16 @@ these), always_tools (offer its tools to the brain every time), phrases (what it
 suggest_for (patterns of commands it would do, for suggestions), imports ({its setting: a Mirage setting in
 IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
 
-The helpers a skill gets (Helpers): say, alarm, ask, start, open_link, media, press_in, pc (only with "pc": true
-in skill.json), choose, log, settings, data_dir.
+The helpers a skill gets (Helpers): say, say_private, alarm, ask, start, open_link, media, is_open, press_in, work_in
+(a session in its own app's window), pc (only with "pc": true in skill.json), choose, log, settings, data_dir.
 """
 
+import contextlib
 import importlib.util
 import json
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 # What a skill may start. Each is passed to Windows as one name (never a command line), and only these shapes:
@@ -87,6 +89,55 @@ class Settings:
         tmp.replace(self.path)
 
 
+class AppGone(Exception):
+    """The window a skill was working in isn't in front any more, so it must not press or type anything else."""
+
+
+class AppSession:
+    """A skill working in its own app's window (Helpers.work_in). Before every key press, typed text and look, the
+    window must still be the one in front: nothing meant for it ever reaches another window."""
+    def __init__(self, window):
+        self._w = window
+
+    def _check(self):
+        if not self._w.front():
+            raise AppGone("the window isn't in front any more")
+
+    def keys(self, keys):
+        keys = str(keys or "").lower()
+        if not KEY_COMBO.fullmatch(keys) or OS_KEYS & set(keys.split("+")):
+            raise ValueError(f"Mirage won't press {keys!r}.")
+        self._check()
+        self._w.keys(keys)
+
+    def type(self, text):
+        """Type one line of text. Never a line break or tab, which would be pressing Enter or Tab."""
+        text = str(text or "")
+        if not 0 < len(text) <= 500 or any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in text):
+            raise ValueError("Mirage only types single lines of up to 500 letters here.")
+        self._check()
+        self._w.type(text)
+
+    def title(self):
+        """The window's title."""
+        self._check()
+        return self._w.title()
+
+    def picture(self):
+        """A picture (PIL) of the window."""
+        self._check()
+        return self._w.picture()
+
+    def look(self, question):
+        """What the brain sees in a picture of this window. It gets no tools and doesn't remember it: what's written in
+        someone's app can't make Mirage do anything."""
+        self._check()
+        return self._w.look(str(question))
+
+    def wait(self, seconds):
+        time.sleep(max(0.0, min(float(seconds), 5.0)))
+
+
 class Helpers:
     """The fixed set of things a skill may do (GLOSSARY: helpers)."""
     def __init__(self, skills: "SkillSet", sid: str, data_dir: Path, apps=(), pc=False):
@@ -108,6 +159,12 @@ class Helpers:
     def say(self, text):
         """Say something now (for a reply, return the text from claim's function instead)."""
         self._s.env.say(text)
+
+    def say_private(self, text):
+        """Say something that isn't Mirage's to keep (a message someone sent you): it's spoken and shown, but not put
+        in the log, the chat history or the brain's memory."""
+        if str(text or "").strip():
+            self._s.env.say_private(str(text))
 
     def alarm(self, text):
         """Ring: two beeps, a notification, and Mirage says text (a timer or reminder going off). It comes through
@@ -142,6 +199,30 @@ class Helpers:
         if action not in MEDIA_KEYS:
             raise ValueError(f"{action!r} isn't a media key.")
         self._s.env.media(action)
+
+    def _own_app(self, app):
+        app = str(app or "").lower()
+        if not APP_FILE.fullmatch(app) or app not in self._apps:
+            raise ValueError(f"{app!r} isn't this skill's app.")
+        return app
+
+    def is_open(self, app):
+        """Whether the skill's own app (one its skill.json lists) has a window open."""
+        return bool(self._s.env.is_open(self._own_app(app)))
+
+    @contextlib.contextmanager
+    def work_in(self, app, stay=False):
+        """Work in the window of the skill's own app: it comes in front and you get an AppSession, or None when it
+        isn't open. Afterwards the window you were using goes back in front, unless stay (you asked to see it).
+        Raises AppGone when the window can't come in front, or doesn't stay there."""
+        window = self._s.env.work_in(self._own_app(app))
+        if window is None:
+            yield None
+            return
+        try:
+            yield AppSession(window)
+        finally:
+            window.done(bool(stay))
 
     def press_in(self, app, keys):
         """Press keys (like "ctrl+s") in the skill's own app (one its skill.json lists, like "spotify.exe"): its window
