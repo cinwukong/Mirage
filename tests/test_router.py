@@ -13,12 +13,9 @@ import memories  # noqa: E402
 import mirage  # noqa: E402
 import presence  # noqa: E402
 import recall  # noqa: E402
+import settings  # noqa: E402
 import skills  # noqa: E402
 
-try:
-    import settings  # noqa: E402
-except ImportError:
-    settings = mirage
 
 
 class RouterTest(unittest.TestCase):

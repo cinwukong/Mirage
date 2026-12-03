@@ -54,7 +54,7 @@ class UpdateError(Exception):
 
 def _log(msg):
     try:
-        from mirage import log
+        from settings import log
         log(msg)
     except Exception:
         print(msg)

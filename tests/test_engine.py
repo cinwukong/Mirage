@@ -1,11 +1,14 @@
 """The engine's safety nets: what counts as yes, a "no" to a skill, forgetting, private words and a damaged settings
 file. Only pretend parts and throwaway folders; nothing is written to your own log or settings."""
+import collections
 import json
 import queue
+import re
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -13,24 +16,23 @@ from types import SimpleNamespace as NS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import memories  # noqa: E402
 import mirage  # noqa: E402
+import settings  # noqa: E402
 import skills  # noqa: E402
 
 _real = {}
 
 
 def setUpModule():
-    for name in ("log", "LOG_PATH", "CONFIG_PATH"):
-        _real[name] = getattr(mirage, name)
-    mirage.logged = []
-    mirage.log = mirage.logged.append
+    for name in ("LOG_PATH", "CONFIG_PATH"):
+        _real[name] = getattr(settings, name)
     _real["folder"] = Path(tempfile.mkdtemp())
-    mirage.LOG_PATH = _real["folder"] / "mirage.log"
+    settings.LOG_PATH = _real["folder"] / "mirage.log"
 
 
 def tearDownModule():
     shutil.rmtree(_real.pop("folder"), ignore_errors=True)
     for name, value in _real.items():
-        setattr(mirage, name, value)
+        setattr(settings, name, value)
 
 
 class YesOrNo(unittest.TestCase):
@@ -159,7 +161,7 @@ class DeadMicrophone(unittest.TestCase):
 
 class Capitals(unittest.TestCase):
     def test_the_words_as_you_said_them(self):
-        m = mirage.re.match(r"^remember that (.+)$", "remember that my sister emma likes åre")
+        m = re.match(r"^remember that (.+)$", "remember that my sister emma likes åre")
         self.assertEqual(mirage.as_said("Remember that my sister Emma likes Åre", m), "my sister Emma likes Åre")
         self.assertEqual(mirage.as_said("something else", m), "my sister emma likes åre")  # can't be lined up
 
@@ -216,7 +218,7 @@ class PrivateWords(unittest.TestCase):
         v = mirage.Voice.__new__(mirage.Voice)
         v.engine = NS(_last_reply=None, emit=lambda *a: None, cfg={}, _cmd_n=0, COMMON_LINES=mirage.Engine.COMMON_LINES)
         v.q, v.speaking, v._hushed, v.current = queue.Queue(), threading.Event(), -1, ""
-        v.said = mirage.collections.deque(maxlen=8)
+        v.said = collections.deque(maxlen=8)
         return v
 
     def test_only_mirages_own_common_lines_are_kept_as_sound(self):
@@ -228,11 +230,11 @@ class PrivateWords(unittest.TestCase):
 
     def test_private_words_stay_out_of_the_log(self):
         v = self.voice()
-        mirage.logged.clear()
+        settings.LOG_PATH.unlink(missing_ok=True)
         v.say("bobby says the code word is walrus", private=True)
-        v.said.append((v.q.get(), mirage.time.time()))
+        v.said.append((v.q.get(), time.time()))
         self.assertEqual(v.quote("the code word is walrus"), "(private)")  # the microphone heard it back
-        self.assertNotIn("walrus", " ".join(mirage.logged))
+        self.assertNotIn("walrus", settings.LOG_PATH.read_text(encoding="utf-8"))
         v.said.clear()
         self.assertEqual(v.quote("open discord"), "'open discord'")
 
@@ -240,81 +242,81 @@ class PrivateWords(unittest.TestCase):
 class SettingsFile(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
-        mirage.CONFIG_PATH = self.dir / "config.json"
-        mirage.config_problem = ""
+        settings.CONFIG_PATH = self.dir / "config.json"
+        settings.config_problem = ""
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def write(self, text):
-        mirage.CONFIG_PATH.write_text(text, encoding="utf-8")
+        settings.CONFIG_PATH.write_text(text, encoding="utf-8")
 
     def test_a_damaged_file_falls_back_to_the_last_good_settings(self):
         self.write(json.dumps({"personality": "dry", "voice_commands": [{"phrase": "x"}]}))
-        mirage.load_config()  # a good start keeps a copy
+        settings.load_config()  # a good start keeps a copy
         for broken in ('{"personality": "dry", ', "", "[]", "null", "\x00\x00\x00"):
             self.write(broken)
-            cfg = mirage.load_config()
+            cfg = settings.load_config()
             self.assertEqual((cfg["personality"], cfg["voice_commands"]), ("dry", [{"phrase": "x"}]), repr(broken))
-            self.assertIn("last good", mirage.config_problem)
-            self.assertEqual(json.loads(mirage.CONFIG_PATH.read_text(encoding="utf-8"))["personality"], "dry")
+            self.assertIn("last good", settings.config_problem)
+            self.assertEqual(json.loads(settings.CONFIG_PATH.read_text(encoding="utf-8"))["personality"], "dry")
 
     def test_the_damaged_file_is_kept(self):
         self.write('{"anthropic_api_key": "sk-mine", ')
-        cfg = mirage.load_config()
+        cfg = settings.load_config()
         self.assertEqual(cfg["anthropic_api_key"], "")
-        mirage.save_config(cfg)
+        settings.save_config(cfg)
         kept = [p.read_text(encoding="utf-8") for p in self.dir.glob("config.damaged-*.json")]
         self.assertEqual(kept, ['{"anthropic_api_key": "sk-mine", '])
-        self.assertIn("damaged", mirage.config_problem)
+        self.assertIn("damaged", settings.config_problem)
 
     def test_a_file_that_cant_be_read_right_now_isnt_called_damaged(self):
         self.write(json.dumps({"personality": "dry"}))
-        mirage.load_config()
-        real, tries = mirage.read_settings, []
+        settings.load_config()
+        real, tries = settings.read_settings, []
 
         def busy(path):
             tries.append(path)
-            if path == mirage.CONFIG_PATH and len(tries) < 3:
+            if path == settings.CONFIG_PATH and len(tries) < 3:
                 raise PermissionError("in use")
             return real(path)
-        mirage.read_settings = busy
+        settings.read_settings = busy
         try:
-            self.assertEqual(mirage.load_config()["personality"], "dry")
+            self.assertEqual(settings.load_config()["personality"], "dry")
         finally:
-            mirage.read_settings = real
-        self.assertEqual((list(self.dir.glob("config.damaged-*.json")), mirage.config_problem), ([], ""))
+            settings.read_settings = real
+        self.assertEqual((list(self.dir.glob("config.damaged-*.json")), settings.config_problem), ([], ""))
 
     def test_a_file_that_stays_busy_is_never_lost(self):
         mine = json.dumps({"personality": "mine"})
         self.write(mine)
-        real, mirage.READ_TRIES = mirage.read_settings, 2
+        real, settings.READ_TRIES = settings.read_settings, 2
 
         def busy(path):
             raise PermissionError("in use")
-        mirage.read_settings = busy
+        settings.read_settings = busy
         try:
-            cfg = mirage.load_config()
+            cfg = settings.load_config()
         finally:
-            mirage.read_settings, mirage.READ_TRIES = real, 25
-        self.assertEqual(mirage.config_problem, "")
-        self.assertEqual(mirage.CONFIG_PATH.read_text(encoding="utf-8"), mine)  # loading changed nothing
-        mirage.save_config(cfg)  # and before anything is saved over it, it's put aside
+            settings.read_settings, settings.READ_TRIES = real, 25
+        self.assertEqual(settings.config_problem, "")
+        self.assertEqual(settings.CONFIG_PATH.read_text(encoding="utf-8"), mine)  # loading changed nothing
+        settings.save_config(cfg)  # and before anything is saved over it, it's put aside
         self.assertEqual([p.read_text(encoding="utf-8") for p in self.dir.glob("config.damaged-*.json")], [mine])
-        mirage.save_config(cfg)
+        settings.save_config(cfg)
         self.assertEqual(len(list(self.dir.glob("config.damaged-*.json"))), 1)  # once
 
     def test_a_folder_that_cant_be_written_doesnt_stop_mirage(self):
         self.write("{broken")
-        real = mirage.save_config
+        real = settings.save_config
 
         def full(cfg):
             raise OSError("disk full")
-        mirage.save_config = full
+        settings.save_config = full
         try:
-            self.assertTrue(mirage.load_config()["wake_words"])
+            self.assertTrue(settings.load_config()["wake_words"])
         finally:
-            mirage.save_config = real
+            settings.save_config = real
 
     def test_settings_saved_from_several_places_at_once(self):
         cfg, wrong = {"n": 0}, []
@@ -323,21 +325,21 @@ class SettingsFile(unittest.TestCase):
             for i in range(40):
                 cfg[f"k{i}{threading.get_ident()}"] = i  # others change it meanwhile
                 try:
-                    mirage.save_config(cfg)
+                    settings.save_config(cfg)
                 except Exception as e:
                     wrong.append(repr(e))
         threads = [threading.Thread(target=save) for _ in range(4)]
         [t.start() for t in threads]
         [t.join() for t in threads]
         self.assertEqual(wrong, [])
-        self.assertEqual(json.loads(mirage.CONFIG_PATH.read_text(encoding="utf-8")), cfg)
+        self.assertEqual(json.loads(settings.CONFIG_PATH.read_text(encoding="utf-8")), cfg)
         self.assertEqual(list(self.dir.glob("*.tmp")), [])
 
     def test_a_new_install_and_a_healthy_file(self):
-        self.assertFalse(mirage.load_config()["setup_done"])
-        self.assertEqual(mirage.config_problem, "")
+        self.assertFalse(settings.load_config()["setup_done"])
+        self.assertEqual(settings.config_problem, "")
         self.write(json.dumps({"apps": "nonsense"}))
-        self.assertIsInstance(mirage.load_config()["apps"], dict)
+        self.assertIsInstance(settings.load_config()["apps"], dict)
 
 
 if __name__ == "__main__":
