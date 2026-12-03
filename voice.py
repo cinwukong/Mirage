@@ -11,6 +11,7 @@ import threading
 import time
 from array import array
 
+from replies import Spoken
 from settings import SYSTEM, log
 
 
@@ -112,6 +113,13 @@ class Private(str):
     """Someone else's words, said because you asked to hear them: never kept as sound or written to the log."""
 
 
+class Part(str):
+    """A sentence of a reply that's still being written."""
+
+
+END = object()  # in the queue: the reply is complete (or was cut off)
+
+
 class Voice:
     """Text-to-speech on its own thread so listening never blocks."""
 
@@ -128,6 +136,7 @@ class Voice:
         self.current = ""                    # what's being said right now
         self.said: "collections.deque" = collections.deque(maxlen=8)  # (text, when it finished)
         self._hushed = -1                    # the command whose reply was cut off
+        self.more = threading.Event()        # more of the reply is coming: between sentences it's still talking
         threading.Thread(target=self._run, daemon=True, name="mirage-tts").start()
 
     def cut(self):
@@ -141,11 +150,8 @@ class Voice:
                     break
         except queue.Empty:
             pass
-        try:
-            import sounddevice as sd
-            sd.stop()
-        except Exception:
-            pass
+        self.more.clear()
+        self.q.put(END)  # what's playing sees interrupt and ends itself (speech.Sound)
 
     @property
     def last_end(self) -> float:
@@ -179,6 +185,9 @@ class Voice:
             text = self.q.get()
             if text is None:
                 break
+            if text is END:
+                self._ended()
+                continue
             cfg = self.engine.cfg
             self.speaking.set()
             self.current = text
@@ -186,6 +195,8 @@ class Voice:
                 self._finish(text)
                 continue
             self.engine.set_status("speaking")
+            if isinstance(text, Part):
+                self.engine.emit("caption", str(text))  # its subtitle shows as it's said
             spoken = False
             if cfg.get("voice_engine") == "voicestudio":
                 spoken = self._speak_voicestudio(text, cfg)
@@ -209,12 +220,38 @@ class Voice:
     def _finish(self, text):
         self.said.append((text, time.time()))
         self.current = ""
-        if self.q.empty():
-            if not self.interrupt.is_set():
-                time.sleep(0.3)  # let the echo die out before listening again
-            self.interrupt.clear()
+        if self.q.empty() and not self.more.is_set():
+            self._ended()
+
+    def _ended(self):
+        """Nothing more to say for now."""
+        if not self.interrupt.is_set() and self.speaking.is_set():
+            time.sleep(0.3)  # let the echo die out before listening again
+        self.interrupt.clear()
+        if self.q.empty() and not self.more.is_set() and self.speaking.is_set():
             self.speaking.clear()
             self.engine.done_speaking()
+
+    def sounding(self) -> bool:
+        """Mirage's voice is in the room (or just about to be). Between sentences of a reply that's still being written it's
+        quiet, so you can be heard."""
+        return self.speaking.is_set() and (not self.more.is_set() or bool(self.current) or not self.q.empty()
+                                           or time.time() - self.last_end < 0.4)
+
+    def say_part(self, text):
+        """A sentence of a reply that's still being written. Say it, and stay ready for the next; end_parts() ends it."""
+        if not text or (threading.current_thread().name == "mirage-worker" and self._hushed == self.engine._cmd_n):
+            return  # cut off
+        if self.engine.cfg.get("speak_replies", True):
+            self.more.set()
+            self.speaking.set()
+            self.q.put(Part(text))
+
+    def end_parts(self):
+        """The reply is complete."""
+        if self.more.is_set():
+            self.more.clear()
+            self.q.put(END)
 
     def _speak_voicestudio(self, text, cfg) -> bool:
         if SYSTEM != "Windows":
@@ -279,6 +316,11 @@ class Voice:
         private: someone else's words (a message you asked to hear): not in the log or the chat history."""
         if not text:
             return
+        if isinstance(text, Spoken):  # said already, sentence by sentence, while it was written
+            log(f"MIRAGE: {text}")
+            self.engine._last_reply = str(text)
+            self.engine.emit("reply_end", (self.engine._cmd_n, str(text)))
+            return self.end_parts()
         log("MIRAGE: (read something private)" if private else f"MIRAGE: {text}")
         if show:
             if not private and threading.current_thread().name == "mirage-worker":

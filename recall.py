@@ -47,12 +47,13 @@ class ChatLog:
         finally:
             db.close()
 
-    def add(self, you: str, mirage: str):
+    def add(self, you: str, mirage: str, learned=False):
+        """learned: the learner leaves this one out."""
         you, mirage = self.redact(you or "").strip(), self.redact(mirage or "").strip()
         if not you:
             return
         with self.lock, self._db() as db:
-            db.execute("INSERT INTO chats (t, you, mirage) VALUES (?, ?, ?)", (time.time(), you, mirage))
+            db.execute("INSERT INTO chats (t, you, mirage, learned) VALUES (?, ?, ?, ?)", (time.time(), you, mirage, int(learned)))
 
     def last_time(self) -> float:
         with self._db() as db:

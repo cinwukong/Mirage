@@ -3,6 +3,12 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.12.0
+- Faster replies: Mirage starts talking as soon as its first sentence is written, instead of waiting for the whole answer. The line in the conversation grows along.
+- Stop it any time: “mirage, stop” (or cancel, or never mind) while it thinks or talks, the new Stop button, or Esc in Mirage’s window. That also stops what it’s doing on your PC.
+- A question asked while the brain is still waking up waits for it.
+- Fixed: interrupting Mirage while it talked could crash it (pythonw.exe, Application Error).
+
 ## 3.11.0
 - Hearing a Discord message read out works now. Until now it always said something went wrong.
 - Adding or updating a skill tries again when Windows holds its folder for a moment.

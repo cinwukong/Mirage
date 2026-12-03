@@ -51,6 +51,8 @@ class Engine(Listening, Commands):
         self.error_detail = ""
         self.awaiting_until = 0.0
         self._cmd_n = 0                  # counts commands, so a reply you cut off stays quiet
+        self.busy = False                # a command is being carried out
+        self._cancel = threading.Event() # you said stop: the command being carried out ends as soon as it can
         self._follow_lock = threading.Lock()
         self._follow_pending = False     # open the follow-up window once Mirage stops talking
         self._await_cap = 0.0
@@ -212,8 +214,38 @@ class Engine(Listening, Commands):
 
     def submit_text(self, text: str):
         text = text.strip()
-        if text and not self._answer(text):
-            self.cmd_q.put(text)
+        if not text or self._answer(text):
+            return
+        if self._stops(text.lower().strip(" .,!?")):
+            self.emit("heard", text)
+            return self.cancel()
+        self.cmd_q.put(text)
+
+    # ---- stopping ----
+    def cancelled(self) -> bool:
+        """You stopped the command being carried out."""
+        return self._cancel.is_set()
+
+    def stopped(self) -> bool:
+        """No new step may start: you stopped the command, or took the mouse back (Hands)."""
+        return self._cancel.is_set() or self.hands.stopped()
+
+    def cancel(self):
+        """Stop: what Mirage is thinking, saying and doing on the PC. What it has said already stays said."""
+        if self.busy:
+            log("Stopped.")
+            self._cancel.set()
+            self.hands.halt("you said stop")
+            for b in self.brains.values():
+                try:
+                    getattr(b, "cancel", lambda: None)()
+                except Exception as e:
+                    log(f"The brain didn't stop: {e}")
+        self.voice.cut()
+        self.emit("interrupted")
+        with self._follow_lock:
+            self._follow_pending = False
+            self.awaiting_until = 0
 
     # ---- speaking up on its own ----
     def _presence_loop(self):
@@ -375,6 +407,8 @@ class Engine(Listening, Commands):
             if item is None:
                 break
             self._cmd_n += 1
+            self._cancel.clear()
+            self.busy = True
             self._follow_pending = False
             self.set_status("thinking")
             text = item
@@ -382,12 +416,16 @@ class Engine(Listening, Commands):
             try:
                 self.handle(text)
                 if self.chats and self.cfg.get("chat_history", True):
-                    self.chats.add(text, self._last_reply or "")
+                    self.chats.add(text, self._last_reply or "", learned=self.cancelled())  # (half an answer teaches nothing)
             except Exception as e:
                 log(f"Error handling '{text}': {e}")
                 self.voice.say("Something went wrong.")
+            finally:
+                self.busy = False
             with self._follow_lock:
-                carry_on = isinstance(item, Heard) and self.follow_up_on() and self.running and self.cmd_q.empty()
+                carry_on = isinstance(item, Heard) and self.follow_up_on() and self.running and self.cmd_q.empty() \
+                    and not self.cancelled()
+                self._cancel.clear()  # it only counts for the command it stopped
                 if carry_on and self.voice.speaking.is_set():
                     self._follow_pending = True  # opens when the reply has been said
                     continue

@@ -93,6 +93,9 @@ class Heard(str):
 FOLLOW_UP_END = re.compile(r"(?:no|nope|nah|nothing|no thanks?|no thank you|never ?mind|that'?s (?:all|it|everything)|"
                            r"i'?m (?:good|done|fine)|all good|stop(?: it| talking| that)?|cancel|shut up|be quiet|quiet|enough|okay stop|"
                            r"(?:good ?)?bye(?: bye)?|see you|later|that'?ll be all)(?: (?:thanks|thank you|mirage))*")
+# said (or typed) while Mirage thinks or talks: it stops
+STOP = re.compile(r"(?:stop(?: it| that| talking| thinking| now)?|cancel(?: that| it)?|never ?mind|be quiet|quiet|shut up|"
+                  r"enough|forget it|hush|silence)(?: (?:please|mirage|now|thanks))*")
 FOLLOW_UP_THANKS = re.compile(r"(?:(?:okay|ok|great|cool|perfect|nice|awesome) )?(?:thanks|thank you|cheers)(?: (?:so much|a lot|mirage))*")
 FOLLOW_UP_OK = re.compile(r"(?:okay|ok|alright|all right|cool|great|perfect|nice|awesome|got it|good|sure|right)(?: (?:then|thanks|mirage))*")
 FOLLOW_UP_WAIT = re.compile(r"(?:wait|hold on|hang on|one (?:sec|second)|just a (?:sec|second))(?: a (?:sec|second))?")
@@ -193,17 +196,19 @@ class Listening:
 
     def ask_user(self, question: str, timeout=25.0):
         """Ask something out loud and wait for the answer, said or typed. None if nothing comes."""
+        if self.cancelled():
+            return None  # you stopped it: nothing more is asked
         ev, answer = threading.Event(), {}
         self._confirming = (ev, answer)
         try:
             self.voice._hushed = -1  # always ask, even if you cut Mirage off earlier
             self.voice.say(question)
             end = time.time() + 15
-            while self.voice.speaking.is_set() and time.time() < end and not ev.is_set():
+            while self.voice.sounding() and time.time() < end and not ev.is_set():
                 time.sleep(0.05)
             self.open_follow_up(timeout)
             end = time.time() + timeout + 3
-            while not ev.is_set() and time.time() < end and not self.hands.stopped():
+            while not ev.is_set() and time.time() < end and not self.stopped():
                 ev.wait(0.1)
             return answer.get("said")
         finally:
@@ -339,7 +344,7 @@ class Listening:
                 elif echo.clear >= 6 and self.speakers():
                     self._echo_at = 0.0  # 3 s of talking without hearing itself: a headset again
                     log("Mirage can't hear itself any more (headset?), so talking over it cuts it off again.")
-                talking = self.voice.speaking.is_set()
+                talking = self.voice.sounding()
                 if talking and not self.barge_in_on():
                     listener.reset()  # don't listen to ourselves
                     talk_from, over = None, False
@@ -413,15 +418,25 @@ class Listening:
     def _barge_in(self):
         """You talked over Mirage: stop talking and treat what you're saying as the next command."""
         if self.voice.speaking.is_set() and not self.voice.interrupt.is_set():
-            self.voice.cut()
-            self.emit("interrupted")
+            if self._confirming:  # you answered before the question was over: only the question is cut off
+                self.voice.cut()
+                self.emit("interrupted")
+            else:
+                self.cancel()  # also the rest the brain is still writing
         self.open_follow_up(4)
+
+    def _stops(self, c) -> bool:
+        """These words, now, mean Mirage should stop what it's doing (a skill's question gets them as its answer)."""
+        return bool(STOP.fullmatch(c)) and not self.skillset.waiting() and (self.busy or self.voice.speaking.is_set())
 
     def _take(self, command, follow):
         """A command heard from you. follow: said without the wake word, while Mirage was waiting for you."""
         if self._answer(command):
             return
         c = command.lower().strip(" .,!?")
+        if self._stops(c):
+            self.emit("heard", command)
+            return self.cancel()
         if self.hands.active and (FOLLOW_UP_END.fullmatch(c) or FOLLOW_UP_WAIT.fullmatch(c)):
             self.hands.halt("you said stop")  # it's using the PC: stop that now
             return self.end_follow_up()
@@ -506,7 +521,7 @@ class Listening:
             if self._taps:
                 self._feed_taps([s / 32768 for s in samples])
             self.emit("level", (max(max(samples), -min(samples)) / 32768) if samples else 0.0)
-            if self.voice.speaking.is_set():
+            if self.voice.sounding():
                 rec.Reset()  # don't listen to ourselves
                 utter.clear()
                 continue

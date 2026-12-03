@@ -10,6 +10,7 @@ Mirage's own brain: an open AI model running on this PC with llama.cpp. No accou
 Everything lives in %LOCALAPPDATA%\\Mirage\\brain.
 """
 
+import http.client
 import json
 import os
 import re
@@ -238,6 +239,8 @@ class LocalLLM:
         self.state = "off"   # off | installing | starting | ready | error
         self.detail = ""
         self.lock = threading.Lock()
+        self._sock = None      # the connection of the answer being written right now, so it can be stopped
+        self._cut = None       # the one cancel() closed
         self._job = None
         self._log_file = None
 
@@ -266,38 +269,52 @@ class LocalLLM:
             if self.state in ("ready", "starting"):
                 self._set("off", "")
 
-    def start(self, key, idle_minutes=5, timeout=180):
-        """Start the server for a model (or keep the one that's running). Returns (ok, message)."""
+    def start(self, key, idle_minutes=5, timeout=180, stop=lambda: False):
+        """Start the server for a model (or keep the one that's running). Returns (ok, message). stop() -> True: don't
+        wait for it any longer (it goes on loading, and the next question waits for it)."""
         with self.lock:
-            if self.running() and self.key == key:
+            loading = self.running() and self.key == key and self.state == "starting"
+            if self.running() and self.key == key and not loading:
                 return True, "Running"
-            if self.running():
-                self.proc.terminate()
-                try:
-                    self.proc.wait(5)
-                except Exception:
-                    self.proc.kill()
-            if not installed(key):
-                return False, "Mirage's brain isn't installed yet (Settings > Brain)."
-            m = MODELS[key]
-            d = model_dir(key)
-            self.port = _free_port()
-            self.token = os.urandom(16).hex()  # only Mirage may talk to it, not web pages in a browser
-            args = [str(SERVER), "-m", str(d / m["file"]), "--mmproj", str(d / m["mmproj"]),
-                    "--no-mmproj-offload",          # the eyes run on the processor, keeping graphics memory free
-                    "--host", "127.0.0.1", "--port", str(self.port), "-c", "16384", "-np", "1",
-                    "--jinja", "--no-webui", "--reasoning-format", "deepseek", "--api-key", self.token,
-                    "--sleep-idle-seconds", str(max(60, int(idle_minutes * 60)))]
-            HOME.mkdir(parents=True, exist_ok=True)
-            self._log_file = open(HOME / "server.log", "w", encoding="utf-8", errors="replace")
-            self._set("starting", f"Starting {m['name']}…")
-            self.log("Brain: " + " ".join(f'"{a}"' if " " in a else a for a in args).replace(self.token, "…"))
-            self.proc = subprocess.Popen(args, cwd=str(ENGINE_DIR), stdout=self._log_file, stderr=subprocess.STDOUT,
-                                         creationflags=NO_WINDOW)
-            self._job = _kill_with_us(self.proc)
-            self.key = key
+            if not loading:
+                ok, why = self._launch(key, idle_minutes)
+                if not ok:
+                    return False, why
+        return self._wait(key, timeout, stop)
+
+    def _launch(self, key, idle_minutes):
+        if self.running():
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except Exception:
+                self.proc.kill()
+        if not installed(key):
+            return False, "Mirage's brain isn't installed yet (Settings > Brain)."
+        m = MODELS[key]
+        d = model_dir(key)
+        self.port = _free_port()
+        self.token = os.urandom(16).hex()  # only Mirage may talk to it, not web pages in a browser
+        args = [str(SERVER), "-m", str(d / m["file"]), "--mmproj", str(d / m["mmproj"]),
+                "--no-mmproj-offload",          # the eyes run on the processor, keeping graphics memory free
+                "--host", "127.0.0.1", "--port", str(self.port), "-c", "16384", "-np", "1",
+                "--jinja", "--no-webui", "--reasoning-format", "deepseek", "--api-key", self.token,
+                "--sleep-idle-seconds", str(max(60, int(idle_minutes * 60)))]
+        HOME.mkdir(parents=True, exist_ok=True)
+        self._log_file = open(HOME / "server.log", "w", encoding="utf-8", errors="replace")
+        self._set("starting", f"Starting {m['name']}…")
+        self.log("Brain: " + " ".join(f'"{a}"' if " " in a else a for a in args).replace(self.token, "…"))
+        self.proc = subprocess.Popen(args, cwd=str(ENGINE_DIR), stdout=self._log_file, stderr=subprocess.STDOUT,
+                                     creationflags=NO_WINDOW)
+        self._job = _kill_with_us(self.proc)
+        self.key = key
+        return True, ""
+
+    def _wait(self, key, timeout, stop):
         end = time.time() + timeout
         while time.time() < end:
+            if stop():
+                return False, "Stopped."
             if self.proc is None or self.proc.poll() is not None:
                 tail = self.server_log_tail()
                 self._set("error", "The brain stopped while starting. " + tail[-200:])
@@ -329,11 +346,71 @@ class LocalLLM:
         t = self.server_log_tail(20000)
         return "CUDA" in t or "Vulkan" in t or "offloaded" in t and "layers to GPU" in t
 
-    def chat(self, messages, tools=None, think=False, max_tokens=700, timeout=180, json_schema=None):
+    def cancel(self):
+        """Stop the answer being written, if there is one: the server sees the connection close and stops too."""
+        sock = self._sock
+        if sock is not None:
+            self._cut = sock
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _stream(self, body, timeout, on_text):
+        """The same as one answer, but on_text gets the words as they're written. Stopped: what there is so far, with
+        "stopped"."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        text, calls, done, sock = [], {}, False, None
+        try:
+            conn.connect()
+            sock = self._sock = conn.sock
+            conn.request("POST", "/v1/chat/completions", body=json.dumps(body).encode("utf-8"),
+                         headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
+            r = conn.getresponse()
+            if r.status != 200:
+                raise RuntimeError(f"{r.status}: {r.read().decode('utf-8', 'replace')[:300]}")
+            for line in r:
+                line = line.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    done = True
+                    break
+                got = json.loads(data)
+                if got.get("error"):
+                    raise RuntimeError(str(got["error"])[:300])
+                delta = ((got.get("choices") or [{}])[0] or {}).get("delta") or {}
+                for c in delta.get("tool_calls") or []:
+                    into = calls.setdefault(c.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    fn = c.get("function") or {}
+                    into["id"] = c.get("id") or into["id"]
+                    into["function"]["name"] += fn.get("name") or ""
+                    into["function"]["arguments"] += fn.get("arguments") or ""
+                if delta.get("content"):
+                    text.append(delta["content"])
+                    on_text(delta["content"])
+        except (OSError, http.client.HTTPException, ValueError):
+            if sock is None or self._cut is not sock:
+                raise
+        finally:
+            self._sock = None
+            conn.close()
+        msg = {"role": "assistant", "content": "".join(text)}
+        if self._cut is sock:
+            msg["stopped"] = True
+        elif not done:
+            raise RuntimeError("the brain stopped in the middle of its answer")
+        elif calls:
+            msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+        return msg
+
+    def chat(self, messages, tools=None, think=False, max_tokens=700, timeout=180, json_schema=None, on_text=None):
         """One OpenAI-style chat request. Returns the assistant message dict.
-        json_schema: make the answer JSON of that shape (llama.cpp enforces it with a grammar)."""
+        json_schema: make the answer JSON of that shape (llama.cpp enforces it with a grammar).
+        on_text: called with the words as they're written (and cancel() can stop it)."""
         m = MODELS[self.key]
-        body = {"messages": messages, "max_tokens": max_tokens if not think else max_tokens * 4, "stream": False}
+        body = {"messages": messages, "max_tokens": max_tokens if not think else max_tokens * 4, "stream": on_text is not None}
         body.update(m["sampling"])
         if json_schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": json_schema}}
@@ -343,6 +420,8 @@ class LocalLLM:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        if on_text is not None:
+            return self._stream(body, timeout, on_text)
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", data=data,
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})

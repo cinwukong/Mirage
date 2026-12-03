@@ -29,7 +29,8 @@ class RouterTest(unittest.TestCase):
                  "builtins_off": [], "dnd_until": 0, "chat_history": True}
         e.actions = NS(open_own=lambda n: "Opening my site." if n == "my site" else "", tell_time=lambda: "It's 15:50.",
                        tell_date=lambda: "Today is Monday.", type_text=lambda t: self.did.append(("type", t)) or "")
-        e.voice = NS(say=self.said.append)
+        e.voice = NS(say=self.said.append, end_parts=lambda: None)
+        e._cmd_n, e._cancel = 1, __import__("threading").Event()
         e.skills, e.presence, e.recall, e.gaming = skills, presence, recall, ""
         e.memory, e.chats = memories.Memories(self.dir / "m.db"), recall.ChatLog(self.dir / "c.db")
         e.nudger = NS(good_moment=lambda: "")
@@ -53,7 +54,7 @@ class RouterTest(unittest.TestCase):
         self.asked.append(("skill", text))
         return self.owner
 
-    def think(self, text):
+    def think(self, text, say=None):
         self.asked.append(("brain", text))
         return "Hmm."
 

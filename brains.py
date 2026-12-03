@@ -330,17 +330,30 @@ class ClaudeCodeBrain:
             self.loop = asyncio.new_event_loop()
             threading.Thread(target=self.loop.run_forever, daemon=True, name="claude-code").start()
 
-    def ask(self, text: str, screen: bool = False) -> str:
+    def cancel(self):
+        """Stop the answer being written."""
+        client, loop = self.client, self.loop
+        if client is not None and loop is not None and self.lock.locked():
+            try:
+                asyncio.run_coroutine_threadsafe(client.interrupt(), loop)
+            except Exception as e:
+                _log(f"Claude Code didn't stop: {e}")
+
+    def ask(self, text: str, screen: bool = False, say=None) -> str:
         if not self.installed():
             return "Claude Code isn't set up yet. Install it in Settings, under Brain."
         self._ensure_loop()
         with self.lock:
-            fut = asyncio.run_coroutine_threadsafe(self._ask(text, screen), self.loop)
+            fut = asyncio.run_coroutine_threadsafe(self._ask(text, screen, say), self.loop)
             try:
                 reply = fut.result(timeout=240)
-                return "Okay, I stopped." if self.e.hands.stopped() else reply
+                if self.e.cancelled():
+                    return say.finish() if say else ""
+                return _went_wrong(say, "Okay, I stopped.") if self.e.hands.stopped() else say.finish(reply) if say else reply
             except Exception as e:
                 fut.cancel()
+                if self.e.cancelled():
+                    return say.finish() if say else ""
                 self.reset()
                 return self._explain(e)
             finally:
@@ -383,7 +396,10 @@ class ClaudeCodeBrain:
             ["mcp__mirage__look_at_screen"] if pc_allowed(self.e) else [])  # seeing the screen: Screen control
         if power:
             allowed += self.POWER_TOOLS + self.FILE_TOOLS
+        partly = {"include_partial_messages": True} if "include_partial_messages" in getattr(
+            ClaudeAgentOptions, "__dataclass_fields__", {}) else {}  # (older ones only answer in one piece)
         return ClaudeAgentOptions(
+            **partly,
             system_prompt=persona(self.e),
             model=cfg.get("claude_model") or "haiku",
             mcp_servers={"mirage": self._mcp_server()},
@@ -439,9 +455,15 @@ class ClaudeCodeBrain:
             self.client_key = key
         return self.client
 
-    async def _ask(self, text, screen):
+    async def _ask(self, text, screen, say=None):
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
+        try:
+            from claude_agent_sdk.types import StreamEvent
+        except ImportError:
+            StreamEvent = ()
         client = await self._client_for_now()
+        if self.e.cancelled():
+            return ""  # you said stop while it connected
         self.last_used = time.time()
         prompt = f"<context>\n{context_block(self.e, text, known=self.asked)}\n</context>\n\n"
         self.asked = (self.asked + [text])[-8:]
@@ -449,6 +471,8 @@ class ClaudeCodeBrain:
             prompt += "(The user is asking about their screen: use look_at_screen first.)\n"
         prompt += text
         await client.query(prompt)
+        if self.e.cancelled():  # said just now: the first interrupt may have come too early
+            await client.interrupt()
         texts, result = [], None
         async for msg in client.receive_response():
             if isinstance(msg, AssistantMessage):
@@ -459,6 +483,12 @@ class ClaudeCodeBrain:
                         brain_status(self.e, _tool_label(b.name))
             elif isinstance(msg, ResultMessage):
                 result = msg
+            elif say and isinstance(msg, StreamEvent) and not getattr(msg, "parent_tool_use_id", None):  # (its own words)
+                ev = msg.event or {}
+                if ev.get("type") == "content_block_delta" and (ev.get("delta") or {}).get("type") == "text_delta":
+                    say.feed(ev["delta"].get("text") or "")
+                elif ev.get("type") == "content_block_stop":
+                    say.flush()
         self.last_used = time.time()
         if result is not None and result.is_error:
             raise RuntimeError("; ".join(result.errors or []) or result.result or result.subtype)
@@ -503,6 +533,24 @@ def _speakable(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _cut_short(brain, text, say) -> str:
+    """You stopped it: what it said so far is the reply, and it knows it was cut off."""
+    said = say.finish() if say else ""
+    brain.history += [{"role": "user", "content": text},
+                      {"role": "assistant", "content": (said + " " if said else "") + "(stopped by the user)"}]
+    brain.history = brain.history[-12:]
+    return said
+
+
+def _went_wrong(say, why) -> str:
+    """Something broke. Part of the reply may have been said already: then this is said after it."""
+    if say is None or not say.parts:
+        return why
+    say.flush()
+    say.feed(why + "\n")
+    return say.finish()
+
+
 # --------------------------------------------------------------------------- #
 # Anthropic API key
 # --------------------------------------------------------------------------- #
@@ -512,6 +560,7 @@ class ApiBrain:
         self.skills = Skills(engine)
         self.client = None
         self.history = []
+        self._stream = None  # the answer being written right now
         self.reload()
 
     def reload(self):
@@ -546,13 +595,38 @@ class ApiBrain:
                         "input_schema": {"type": "object", "properties": {}}})
         return out
 
-    def ask(self, text: str, screen: bool = False) -> str:
+    def cancel(self):
+        """Stop the answer being written."""
+        stream = getattr(self, "_stream", None)
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def _message(self, say, **what):
+        """One message: whole, or said as it's written (say). None when it was stopped."""
+        if say is None:
+            return self.client.messages.create(**what)
+        with self.client.messages.stream(**what) as stream:
+            self._stream = stream
+            try:
+                for words in stream.text_stream:
+                    if self.e.cancelled():
+                        return None
+                    say.feed(words)
+                return None if self.e.cancelled() else stream.get_final_message()
+            finally:
+                self._stream = None
+                say.flush()
+
+    def ask(self, text: str, screen: bool = False, say=None) -> str:
         try:
-            return self._ask(text, screen)
+            return self._ask(text, screen, say)
         finally:
             self.e.hands.end()
 
-    def _ask(self, text: str, screen: bool = False) -> str:
+    def _ask(self, text: str, screen: bool = False, say=None) -> str:
         if not self.client:
             return "Add an Anthropic API key in Settings, under Brain."
         content = [{"type": "text", "text": text}]
@@ -573,16 +647,20 @@ class ApiBrain:
             step = 0
             while step < rounds:
                 step += 1
-                resp = self.client.messages.create(
-                    model=self.e.cfg.get("anthropic_model") or "claude-haiku-5-5",
-                    max_tokens=500, system=system, tools=self._tools(), messages=messages)
+                resp = self._message(say, model=self.e.cfg.get("anthropic_model") or "claude-haiku-5-5",
+                                     max_tokens=500, system=system, tools=self._tools(), messages=messages)
+                if resp is None:
+                    break
                 spoken = [b.text for b in resp.content if b.type == "text"]
                 uses = [b for b in resp.content if b.type == "tool_use"]
-                if not uses or self.e.hands.stopped():
+                if not uses or self.e.stopped():
                     break
                 messages.append({"role": "assistant", "content": resp.content})
                 results = []
                 for b in uses:
+                    if self.e.stopped():
+                        results.append({"type": "tool_result", "tool_use_id": b.id, "content": "Stopped by the user."})
+                        continue
                     if b.name in PC_NAMES:
                         rounds = 25  # using the PC takes many small steps
                     brain_status(self.e, _tool_label(b.name))
@@ -601,12 +679,16 @@ class ApiBrain:
                     results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
                 messages.append({"role": "user", "content": results})
         except Exception as e:
-            _log(f"API error: {e}")
-            return "I couldn't reach my brain right now."
+            if not self.e.cancelled():
+                _log(f"API error: {e}")
+                return _went_wrong(say, "I couldn't reach my brain right now.")
+        if self.e.cancelled():
+            return _cut_short(self, text, say)
         if self.e.hands.stopped():
-            return "Okay, I stopped."
+            return _went_wrong(say, "Okay, I stopped.")
         reply = _speakable(" ".join(spoken)) or "Done."
-        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+        reply = say.finish(reply) if say else reply
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": str(reply)}]
         self.history = self.history[-12:]
         return reply
 
@@ -652,14 +734,18 @@ class LocalBrain:
         return out
 
     def _ensure_running(self):
-        if self.llm.running() and self.llm.key == self.key():
+        if self.llm.running() and self.llm.key == self.key() and self.llm.state != "starting":
             return True, ""
         self.e.set_status("thinking", "Waking up my brain…")
-        return self.llm.start(self.key(), float(self.e.cfg.get("brain_idle_minutes", 5)))
+        return self.llm.start(self.key(), float(self.e.cfg.get("brain_idle_minutes", 5)), stop=self.e.cancelled)
 
-    def ask(self, text: str, screen: bool = False) -> str:
+    def cancel(self):
+        """Stop the answer being written."""
+        self.llm.cancel()
+
+    def ask(self, text: str, screen: bool = False, say=None) -> str:
         try:
-            return self._ask(text, screen)
+            return self._ask(text, screen, say)
         finally:
             self.e.hands.end()
 
@@ -684,7 +770,7 @@ class LocalBrain:
         for m in lists[:-1]:
             m["content"] = m["content"].split("\n")[0] + "\n(an earlier list of controls; the numbers may have changed)"
 
-    def _ask(self, text: str, screen: bool = False) -> str:
+    def _ask(self, text: str, screen: bool = False, say=None) -> str:
         import json
         import re
         think = False
@@ -693,12 +779,12 @@ class LocalBrain:
             cc = self.e.brains.get("claude_code")
             if self.e.cfg.get("think_hard_claude", True) and cc and cc.installed() and cc.logged_in():
                 self.e.set_status("thinking", "Asking Claude…")
-                return cc.ask(text, screen)
+                return cc.ask(text, screen, say)
         if not self.available():
             return "My brain isn't installed yet. Install it in Settings, under Brain."
         ok, msg = self._ensure_running()
         if not ok:
-            return msg
+            return _cut_short(self, text, say) if self.e.cancelled() else msg
         model = self.lb.MODELS[self.key()]
         system = persona(self.e) + "\n\n" + context_block(self.e, text, fresh=not self.history,
                                                                 known=[m["content"] for m in self.history if m["role"] == "user"])
@@ -721,20 +807,28 @@ class LocalBrain:
                 if think and not self.e.hands.active:
                     self.e.set_status("thinking", "Thinking it through…")
                 try:
-                    msg = self.llm.chat(messages, tools, think)
+                    msg = self.llm.chat(messages, tools, think, on_text=say.feed) if say else self.llm.chat(messages, tools, think)
+                    if say:
+                        say.flush()
                 except Exception as e:
-                    if not self.llm.running() and attempt == 1:  # it crashed: start it again once
+                    if self.e.cancelled():
+                        break
+                    if not self.llm.running() and attempt == 1 and not (say and say.parts):  # it crashed: start it again once
                         ok, why = self._ensure_running()
                         if ok:
+                            if say:
+                                say.restart()
                             continue
                     raise
                 calls = msg.get("tool_calls") or []
-                if not calls or self.e.hands.stopped():
+                if not calls or self.e.stopped():
                     reply = msg.get("content") or ""
                     break
                 messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
                 screen_after = None
                 for c in calls:
+                    if self.e.stopped():
+                        break  # no new tool starts
                     fn = c.get("function", {})
                     name = fn.get("name", "")
                     try:
@@ -762,17 +856,20 @@ class LocalBrain:
                         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + screen_after}},
                         {"type": "text", "text": "This is my screen right now."}]})
                 self._forget_old_looks(messages)
-                if self.e.hands.stopped():
+                if self.e.stopped():
                     break
         except Exception as e:
             _log(f"Local brain error: {e}")
-            return "My brain had a problem answering that. " + str(e)[:120]
+            return _went_wrong(say, "My brain had a problem answering that. " + str(e)[:120])
+        if self.e.cancelled():
+            return _cut_short(self, text, say)
         if self.e.hands.stopped():
             why = self.e.hands.stop_reason
-            return f"Okay, I stopped{', ' + why if why else ''}."
+            return _went_wrong(say, f"Okay, I stopped{', ' + why if why else ''}.")
         reply = re.sub(r"<think>.*?</think>", " ", reply, flags=re.S)
         reply = _speakable(reply) or "Done."
-        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+        reply = say.finish(reply) if say else reply
+        self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": str(reply)}]
         self.history = self.history[-12:]
         return reply
 
@@ -787,5 +884,5 @@ class OffBrain:
     def reload(self):
         pass
 
-    def ask(self, text, screen=False):
+    def ask(self, text, screen=False, say=None):
         return "I don't know that one. Turn on a brain in Settings, or add a shortcut for it."

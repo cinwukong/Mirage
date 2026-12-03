@@ -468,14 +468,51 @@ def _wav_bytes(x, sr):
 
 
 def play(x, sr):
-    try:
-        import sounddevice as sd
-        sd.play(x, sr)
-        sd.wait()
-    except Exception:
-        if sys.platform.startswith("win"):
-            import winsound
-            winsound.PlaySound(_wav_bytes(x, sr), winsound.SND_MEMORY)
+    """Without sounddevice."""
+    if sys.platform.startswith("win"):
+        import winsound
+        winsound.PlaySound(_wav_bytes(x, sr), winsound.SND_MEMORY)
+
+
+class Sound:
+    """A sentence being played. Only the thread that made it opens and closes its stream: closing one while another thread is in
+    it crashes all of Mirage. So a stop is something the audio callback notices (stop() -> True, or a newer Sound).
+    Always wait() for it: that closes the stream."""
+    now = None
+    door = threading.Lock()  # PortAudio's list of open streams isn't made for two threads at once (a reply and a voice preview)
+
+    def __init__(self, sd, x, sr, stop=None):
+        import numpy as np
+        x, at = np.asarray(x, dtype=np.float32), 0
+        self.replaced, self.done, self.seconds = False, threading.Event(), len(x) / sr
+
+        def callback(out, frames, when, status):
+            nonlocal at
+            if self.replaced or (stop and stop()):
+                out.fill(0)
+                raise sd.CallbackAbort
+            part = x[at:at + frames]
+            out[:len(part), 0] = part
+            out[len(part):] = 0
+            at += len(part)
+            if at >= len(x):
+                raise sd.CallbackStop
+        with self.door:
+            self.stream = sd.OutputStream(samplerate=sr, channels=1, dtype="float32", callback=callback,
+                                          finished_callback=self.done.set)
+            before, Sound.now = Sound.now, self
+            if before:
+                before.replaced = True
+            try:
+                self.stream.start()
+            except Exception:
+                self.stream.close()
+                raise
+
+    def wait(self):
+        self.done.wait(self.seconds + 5)  # speakers that were unplugged may never finish
+        with self.door:
+            self.stream.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -682,31 +719,30 @@ class Speech:
             import sounddevice as sd
         except Exception:
             sd = None
-        playing = False
-        for i, chunk in enumerate(split_sentences(text)):
-            if stop and stop():
-                break
-            x, sr = self.line(chunk, voice, speed, pitch, robot, keep, private)
-            x = np.clip(x * max(0.0, min(1.0, volume)), -1, 1)
-            if sd is None:
+        sound = None
+        try:
+            for i, chunk in enumerate(split_sentences(text)):
+                if stop and stop():
+                    break
+                x, sr = self.line(chunk, voice, speed, pitch, robot, keep, private)
+                x = np.clip(x * max(0.0, min(1.0, volume)), -1, 1)
+                if sd is None:
+                    if on_piece:
+                        on_piece(i)
+                    play(x, sr)
+                    continue
+                if sound:
+                    before, sound = sound, None
+                    before.wait()
+                if stop and stop():
+                    break
+                self._played(x, sr)
                 if on_piece:
                     on_piece(i)
-                play(x, sr)
-                continue
-            if playing:
-                sd.wait()
-            if stop and stop():
-                break
-            self._played(x, sr)
-            if on_piece:
-                on_piece(i)
-            sd.play(x, sr)
-            playing = True
-            if stop and stop():  # cut off while this was starting
-                sd.stop()
-                break
-        if playing:
-            sd.wait()
+                sound = Sound(sd, x, sr, stop)
+        finally:
+            if sound:
+                sound.wait()
         if self.played and self.played[-1][2] > time.time():
             self.played[-1][2] = time.time()  # cut short
         self.last_error = ""

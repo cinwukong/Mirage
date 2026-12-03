@@ -205,6 +205,7 @@ input[type=range]:focus-visible { outline-offset: 8px; }
 .ask input { flex: 1; height: 44px; border: 0; background: transparent; font-size: 15px; }
 .ask input:focus { box-shadow: none; }
 .ask .btn { height: 44px; }
+.ask .btn[hidden] { display: none; }
 
 /* ---------- memory ---------- */
 .tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); align-self: flex-start; }

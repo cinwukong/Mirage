@@ -81,9 +81,9 @@ const HINTS = {
   loading: "Getting my voice and hearing ready.",
   listening: "Say “mirage”, then what you want. Or type below.",
   awaiting: "I stop listening after a few seconds of quiet.",
-  thinking: "Working on it.",
+  thinking: "Working on it. Say “mirage, stop” or press Esc to cancel.",
   acting: "Press Esc or move the mouse to stop me.",
-  speaking: "Talk over me to interrupt.",
+  speaking: "Talk over me, say “mirage, stop” or press Esc to interrupt.",
   muted: "Turn the microphone on to talk to me. You can still type.",
   error: "",
 };
@@ -120,6 +120,10 @@ function wire() {
   $("#micBtn").addEventListener("click", () => api().toggle_mute());
   $("#askForm").addEventListener("submit", e => { e.preventDefault(); sendAsk(); });
   $("#quietBtn").addEventListener("click", toggleQuiet);
+  $("#stopBtn").addEventListener("click", () => { api().stop(); $("#askInput").focus(); });
+  document.addEventListener("keydown", e => {  // Esc stops Mirage, unless it closes a dialog
+    if (e.key === "Escape" && !$("#stopBtn").hidden && !$("[role=dialog]:not([hidden])")) api().stop();
+  });
   $$("#memTabs button").forEach(b => b.addEventListener("click", () => { memTab = b.dataset.tab; renderMemory(); }));
   $("#memTabs").addEventListener("keydown", e => {  // arrow keys move between the tabs
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -173,6 +177,7 @@ function onEvent(kind, data) {
       break;
     case "heard": addLine("you", data); break;
     case "reply": addLine("mirage", data); break;
+    case "reply_part": case "reply_end": growLine(data[0], data[1]); break;
     case "system": addLine("sys", data); break;
     case "muted": setMuted(data); break;
     case "show_page": show(data); break;
@@ -208,6 +213,7 @@ function applyStatus(s, detail) {
   orb.dataset.s = s;
   if (s !== "awaiting") orb.style.setProperty("--lvl", "0");
   const hint = $("#hint");
+  $("#stopBtn").hidden = !["thinking", "speaking", "acting"].includes(s);
   hint.textContent = detail || (s === "speaking" && C().barge_in === false ? "" : HINTS[s] || "");
   hint.classList.toggle("err", s === "error");
 }
@@ -240,12 +246,21 @@ async function toggleQuiet() {
 
 /* ------------------------------------------------------------------ home */
 /* a new message is added to the end (so a screen reader announces just that one), never the whole chat redrawn */
-function addLine(who, text) {
-  const m = { who, text, at: new Date().toTimeString().slice(0, 5) };
+function addLine(who, text, n = null) {
+  const m = { who, text, n, at: new Date().toTimeString().slice(0, 5) };
   S.messages.push(m);
   const c = $("#convo");
   if (S.messages.length > 150) { S.messages.shift(); if (c.firstChild) c.firstChild.remove(); }
   c.append(lineEl(m));
+  afterLines();
+}
+/* a reply that's still being written: its line gets longer (n: which command it answers) */
+function growLine(n, text) {
+  const m = S.messages.findLast(x => x.n === n && n != null);
+  if (!m) return addLine("mirage", text, n);
+  m.text = text;
+  const el = $$("#convo .line")[S.messages.indexOf(m)];
+  if (el) el.querySelector(".text").textContent = text;
   afterLines();
 }
 function lineEl(m) {

@@ -57,7 +57,8 @@ class AnsweringASkill(unittest.TestCase):
             hands=NS(active=False), _last_reply="Send “hi” to bobby on Discord?", _answer=lambda c: False,
             _follow_lock=threading.Lock(), _follow_pending=False, awaiting_until=0, cmd_q=NS(put=self.got.append),
             end_follow_up=lambda: self.ended.append(1), open_follow_up=lambda *a: None,
-            voice=NS(say=lambda *a: None), skillset=NS(waiting=lambda: waiting)), said, True)
+            voice=NS(say=lambda *a: None, speaking=threading.Event()), busy=False, _stops=lambda c: False,
+            skillset=NS(waiting=lambda: waiting)), said, True)
         return [str(g) for g in self.got]
 
     def test_every_answer_reaches_the_skill_that_asked(self):

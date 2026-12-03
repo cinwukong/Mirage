@@ -9,6 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 
+import replies
 import shortcuts
 from settings import SYSTEM, log
 from actions import parse_duration
@@ -237,7 +238,7 @@ class Commands:
                 if not mem.facts():
                     return say("Nothing yet. Tell me things, or say get to know me.")
                 if self.brain.available():
-                    return say(self.brain.ask("In two or three sentences, tell me what you know about me."))
+                    return say(self.think("In two or three sentences, tell me what you know about me."))
                 return say("Here's some of it. " + ". ".join(sk.spoken_fact(f["text"]) for f in (facts or mem.facts())[-4:]) + ".")
             m = re.fullmatch(r"what (?:did|have) (?:we|i) (?:talk(?:ed)? about|say|said|ask(?:ed)? you|chat(?:ted)? about)"
                              r"(?: (today|yesterday|earlier(?: today)?|this week|last week|this morning|(?:on |last )?\w+day))?",
@@ -248,7 +249,7 @@ class Commands:
                 if not rows:
                     return say(f"We didn't talk {when}." if when not in ("today", "earlier") else "We haven't talked yet today.")
                 if self.brain.available():
-                    return say(self.brain.ask(f"{original}\n\n(Our conversations {when}, for you to summarise briefly:\n"
+                    return say(self.think(f"{original}\n\n(Our conversations {when}, for you to summarise briefly:\n"
                                               f"{self.recall.chats_text(list(reversed(rows)))})"))
                 return say("You asked me: " + "; ".join(r["you"] for r in list(reversed(rows))[:5]) + ".")
             m = re.match(r"^(?:what do you (?:remember|know) about|what did i (?:say|tell you) about|"
@@ -256,7 +257,7 @@ class Commands:
                          r"find (?:in )?my notes(?: about)?|check my notes (?:for|about)) (.+)$", text)
             if m:
                 if self.brain.available():
-                    return say(self.brain.ask(original))
+                    return say(self.think(original))
                 hits = mem.search(m.group(1), 3)
                 if not hits:
                     return say(f"I don't remember anything about {m.group(1)}.")
@@ -293,11 +294,19 @@ class Commands:
         if need and (need[2] or not self.brain.available()):
             return say(self.needs_skill(need))
         if need:  # told with the question itself: the brain would rather say "done" than that it can't
-            return say(self.brain.ask(
+            return say(self.think(
                 f"{original}\n\n(Note from Mirage, not from the user: the skill called \"{need[0]}\" does things like this, but "
                 f"the user has to {need[1]} it on the Skills page first. If this asks you to do such a thing, you can't and "
                 f"nothing happens: say so in one sentence, with that name. If it's only a question, just answer it.)"))
-        say(self.brain.ask(original))
+        say(self.think(original))
+
+    def think(self, text):
+        """The brain's answer, said as it's written."""
+        import brains
+        try:
+            return self.brain.ask(text, say=replies.Reply(self, brains._speakable))
+        finally:
+            self.voice.end_parts()
 
     @staticmethod
     def needs_skill(need) -> str:

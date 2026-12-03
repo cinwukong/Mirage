@@ -108,7 +108,7 @@ class Bridge:
         a = self._app
         e = a.engine
         # messages already waiting in the queue are part of "messages" below; don't send them twice
-        kept = [ev for ev in list(a.events) if ev[0] not in ("heard", "reply", "system")]
+        kept = [ev for ev in list(a.events) if ev[0] not in ("heard", "reply", "reply_part", "reply_end", "system")]
         a.events.clear()
         a.events.extend(kept)
         return {
@@ -249,6 +249,10 @@ class Bridge:
     # ---- talking ----
     def send(self, text):
         self._app.engine.submit_text(str(text))
+
+    def stop(self):
+        """The stop button on Home, and Esc in the window: whatever Mirage is thinking, saying or doing."""
+        self._app.engine.cancel()
 
     def toggle_mute(self):
         e = self._app.engine
@@ -780,6 +784,18 @@ class App:
             self.holo.call("set_status", data[0])
             if data[0] == "acting" and data[1]:
                 self.holo.call("set_subtitle", data[1], "mirage", False)  # how to stop it (not said out loud)
+        elif kind == "caption":  # a sentence of a reply that's still being written
+            self.holo.call("set_subtitle", data, "mirage")
+            return
+        elif kind in ("reply_part", "reply_end"):  # the line in the conversation grows with it
+            n, text = data
+            last = next((m for m in reversed(self.messages) if m.get("n") == n), None)
+            if last:
+                last["text"] = text
+            else:
+                self.messages.append({"who": "mirage", "text": text, "at": datetime.now().strftime("%H:%M"), "n": n})
+            if kind == "reply_end" and not self.engine.cfg.get("speak_replies", True):
+                self.holo.call("set_subtitle", text, "mirage")
         elif kind in ("heard", "reply", "system"):
             who = {"heard": "you", "reply": "mirage", "system": "sys"}[kind]
             self.messages.append({"who": who, "text": data, "at": datetime.now().strftime("%H:%M")})

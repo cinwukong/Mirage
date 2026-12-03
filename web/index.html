@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mirage</title>
-<link rel="stylesheet" href="style.css?v=3.11.0">
+<link rel="stylesheet" href="style.css?v=3.12.0">
 <link rel="icon" href="logo.png">
 </head>
 <body>
@@ -47,6 +47,7 @@
         <form class="ask" id="askForm">
           <label class="sr" for="askInput">Message to Mirage</label>
           <input id="askInput" type="text" placeholder="Ask Mirage anything, or type a command" autocomplete="off">
+          <button class="btn danger" type="button" id="stopBtn" title="Stop Mirage (Esc)" hidden>Stop</button>
           <button class="btn primary" type="submit">Send <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
         </form>
       </footer>
@@ -109,6 +110,6 @@
   </main>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="app.js?v=3.11.0"></script>
+<script src="app.js?v=3.12.0"></script>
 </body>
 </html>
