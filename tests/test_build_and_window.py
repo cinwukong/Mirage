@@ -83,6 +83,50 @@ class OneUpdateAtATime(unittest.TestCase):
             updater.apply, ui_web.M.log = real, real_log
 
 
+class BusyFolders(unittest.TestCase):
+    """A virus scanner can hold a folder for a moment, and Windows then refuses to move it."""
+    def setUp(self):
+        import hashlib
+        import json
+        self.dir = Path(tempfile.mkdtemp())
+        files = {"skill.json": b"{}", "skill.py": b"x = 1"}
+        index = {"skills": [{"id": "apps", "name": "Apps", "version": "1", "files": [
+            {"path": p, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for p, d in files.items()]}]}
+        files["index.json"] = json.dumps(index).encode()
+        self.store = skillstore.Store(self.dir, lambda u: files[u.rsplit("/", 1)[1]], "https://x/", "9")
+        self.real, self.refused = Path.rename, 0
+
+    def tearDown(self):
+        Path.rename = self.real
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def refuse(self, times):
+        real = self.real
+
+        def rename(p, target):
+            if self.refused < times:
+                self.refused += 1
+                raise PermissionError(5, "Access is denied")
+            return real(p, target)
+        Path.rename = rename
+
+    def test_its_tried_again(self):
+        self.refuse(2)
+        self.assertEqual(self.store.install("apps")["version"], "1")
+        self.assertTrue((self.dir / "apps" / "skill.py").exists())
+        self.refused = 0
+        self.refuse(1)
+        self.store.install("apps")  # the same when there's an older one to replace
+        self.assertTrue((self.dir / "apps" / "skill.py").exists())
+
+    def test_but_not_for_ever(self):
+        self.store.install("apps")
+        self.refuse(1000)
+        with self.assertRaises(skillstore.BadSkill):
+            self.store.install("apps")
+        self.assertTrue((self.dir / "apps" / "skill.py").exists())  # the working one is still there
+
+
 class RemovingASkill(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

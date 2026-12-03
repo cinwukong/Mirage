@@ -14,9 +14,6 @@ from settings import SYSTEM, log
 from actions import parse_duration
 
 
-# --------------------------------------------------------------------------- #
-# The engine
-# --------------------------------------------------------------------------- #
 OPEN_WORDS = re.compile(r"^(?:open|launch|start|go to) (.+)$")  # "open discord": your names, then skills, then sites
 
 

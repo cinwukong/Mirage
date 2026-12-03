@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.11.0
+- Hearing a Discord message read out works now. Until now it always said something went wrong.
+- Adding or updating a skill tries again when Windows holds its folder for a moment.
+- Under the hood: Mirage’s biggest file is split into seven, so later changes are safer. Nothing else is different.
+
 ## 3.10.1
 - The brain no longer says it set a timer (or did anything else) when the skill for it isn’t added or is switched off. Mirage tells you which skill you need.
 - The brain knows it can’t see the web: it says so, offers to open a search, and doesn’t claim to have read results.

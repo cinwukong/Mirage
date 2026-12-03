@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 ID = re.compile(r"[a-z][a-z0-9_]{0,30}")
@@ -47,6 +48,17 @@ def https_fetch(url: str, timeout=20) -> bytes:
             return r.read(MAX_SKILL + 1)
     except Exception as e:
         raise Offline(str(e)) from e
+
+
+def move(src: Path, dest: Path):
+    """Rename a folder, trying again for a second when Windows refuses (a virus scanner is looking at it)."""
+    for attempt in range(10):
+        try:
+            return src.rename(dest)
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.1)
 
 
 class Store:
@@ -148,11 +160,11 @@ class Store:
             (stage / RECORD).write_text(json.dumps(record, indent=2), encoding="utf-8")
             if dest.exists():
                 old.parent.mkdir(parents=True, exist_ok=True)
-                dest.rename(old)
-            stage.rename(dest)
+                move(dest, old)
+            move(stage, dest)
         except OSError as e:
             if not dest.exists() and old.exists():
-                old.rename(dest)  # put the working version back
+                move(old, dest)  # put the working version back
             raise BadSkill(f"It couldn't be saved on this PC: {e}") from e
         finally:
             shutil.rmtree(stage, ignore_errors=True)

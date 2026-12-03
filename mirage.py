@@ -1,48 +1,34 @@
 """
-MIRAGE engine - the listening / speaking / command brain.
+MIRAGE engine: puts the parts together and keeps them running.
 
-Normally started by the app (mirage_app.py). Can also run on its own without a
-window:  python mirage.py
+  settings.py    where things are kept, the log, your settings
+  listening.py   the microphone, the wake word, conversations, yes or no
+  commands.py    which part answers a command
+  voice.py       what Mirage says
+  actions.py     what it does on the PC
+  skill_env.py   what skills get
 
-Say "mirage" followed by a command, e.g. "mirage open youtube", or just
-"mirage", wait for "Yes?", then say the command.
+Normally started by the app (mirage_app.py). Can also run on its own without a window:  python mirage.py
 """
 
-import collections
 import json
-import os
-import platform
 import queue
-import random
 import re
 import socket
-import subprocess
 import sys
 import threading
 import time
-import urllib.parse
-import webbrowser
-import zipfile
-from array import array
 from datetime import datetime
-from pathlib import Path
 
 import paths
 import settings
-import shortcuts
-# ---- moved to their own files; the old names keep working ----
-from commands import (BUILTIN_GROUPS, Commands, OPEN_WORDS, as_said)  # noqa: F401
-from listening import (FILLERS, FOLLOW_UP_END, FOLLOW_UP_OK, FOLLOW_UP_THANKS, FOLLOW_UP_WAIT, Heard, Listening,
-    MIC_SILENCE, MODEL_DIR, MODEL_SHA256, MODEL_SIZE, MODEL_URL, SAMPLE_RATE, _default_hostapi,
-    _echo_letters, _letters, echo_score, ensure_model, list_input_devices, resolve_input_device,
-    strip_echo, word_list)  # noqa: F401
-from skill_env import (AppWindow, SkillEnv, skills_url)  # noqa: F401
-from actions import (Actions, NUM_WORDS, parse_duration)  # noqa: F401
-from voice import (Private, VOICESTUDIO_PRESETS, Voice, _http, beep, voicestudio_check, voicestudio_speech,
-    wav_with_volume)  # noqa: F401
-from settings import (BASE_DIR, CONFIG_PATH, DATA_DIR, DEFAULT_CONFIG, LOG_PATH, NEW_INSTALL, READ_TRIES, SYSTEM, VERSION,
-    _put_aside, _rescue_settings, _save_config, load_config, log, migrate_from_app_folder, read_settings,
-    read_version, save_config)  # noqa: F401
+from actions import Actions
+from commands import BUILTIN_GROUPS, Commands, as_said  # noqa: F401 (ui_web and the tests find these here)
+from listening import Heard, Listening, list_input_devices  # noqa: F401
+from settings import BASE_DIR, DATA_DIR, LOG_PATH, SYSTEM, VERSION, load_config, log, read_version, save_config  # noqa: F401
+from skill_env import AppWindow, SkillEnv, skills_url  # noqa: F401
+from voice import Voice, beep, voicestudio_check  # noqa: F401
+
 INSTANCE_PORT = 47613
 
 
