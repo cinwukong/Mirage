@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import listening  # noqa: E402
 import memories  # noqa: E402
 import mirage  # noqa: E402
 import settings  # noqa: E402
@@ -150,13 +151,13 @@ class Answers(unittest.TestCase):
 class DeadMicrophone(unittest.TestCase):
     def test_a_microphone_that_stops_sending_sound_is_noticed(self):
         """Unplugged, it sends nothing at all; a quiet room still sends silence."""
-        real, mirage.MIC_SILENCE = mirage.MIC_SILENCE, 0.2
+        real, listening.MIC_SILENCE = listening.MIC_SILENCE, 0.2
         try:
             with self.assertRaisesRegex(RuntimeError, "stopped sending sound"):
                 mirage.Engine._listen(NS(running=True, _restart_audio=threading.Event(), cfg={}, mic_muted=False), None,
                                       queue.Queue())
         finally:
-            mirage.MIC_SILENCE = real
+            listening.MIC_SILENCE = real
 
 
 class Capitals(unittest.TestCase):
@@ -180,8 +181,8 @@ class OldHearing(unittest.TestCase):
         self.zip = self.dir / "server.zip"
         with zipfile.ZipFile(self.zip, "w") as z:
             z.writestr("vosk-model/am/final.mdl", "x")
-        self.real = (mirage.MODEL_DIR, mirage.DATA_DIR, download.fetch)
-        mirage.DATA_DIR, mirage.MODEL_DIR = self.dir / "data", self.dir / "data" / "model"
+        self.real = (listening.MODEL_DIR, listening.DATA_DIR, download.fetch)
+        listening.DATA_DIR, listening.MODEL_DIR = self.dir / "data", self.dir / "data" / "model"
         self.asked = []
 
         def fetch(url, dest, progress=None, label="", size=None, sha256=None):
@@ -195,22 +196,22 @@ class OldHearing(unittest.TestCase):
     def tearDown(self):
         import urllib.request
         urllib.request.urlretrieve = self.real_get
-        mirage.MODEL_DIR, mirage.DATA_DIR, self.download.fetch = self.real
+        listening.MODEL_DIR, listening.DATA_DIR, self.download.fetch = self.real
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_its_checked_and_unpacked_in_the_data_folder(self):
-        mirage.ensure_model()
-        self.assertTrue((mirage.MODEL_DIR / "am" / "final.mdl").exists())
-        self.assertEqual(self.asked, [(mirage.MODEL_URL, 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498")])
-        self.assertEqual([p.name for p in mirage.DATA_DIR.iterdir()], ["model"])  # nothing left over
-        mirage.ensure_model()
+        listening.ensure_model()
+        self.assertTrue((listening.MODEL_DIR / "am" / "final.mdl").exists())
+        self.assertEqual(self.asked, [(listening.MODEL_URL, 41205931, "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498")])
+        self.assertEqual([p.name for p in listening.DATA_DIR.iterdir()], ["model"])  # nothing left over
+        listening.ensure_model()
         self.assertEqual(len(self.asked), 1)
 
     def test_leftovers_from_a_failed_try_dont_matter(self):
-        (mirage.DATA_DIR / "model.new" / "junk").mkdir(parents=True)
-        mirage.MODEL_DIR.mkdir()
-        mirage.ensure_model()
-        self.assertTrue((mirage.MODEL_DIR / "am" / "final.mdl").exists())
+        (listening.DATA_DIR / "model.new" / "junk").mkdir(parents=True)
+        listening.MODEL_DIR.mkdir()
+        listening.ensure_model()
+        self.assertTrue((listening.MODEL_DIR / "am" / "final.mdl").exists())
 
 
 class PrivateWords(unittest.TestCase):
