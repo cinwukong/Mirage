@@ -927,6 +927,7 @@ class AppWindow:
             return ImageGrab.grab(bbox=self._box(), all_screens=True).convert("RGB")
 
     def look(self, question):
+        import brains
         self.e.glow_briefly()
         with self.e.pc._DpiAware():
             data, _, _ = self.e.pc.screenshot(self._box(), max_side=1280)
