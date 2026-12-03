@@ -19,7 +19,9 @@ from urllib.parse import quote
 
 THRESHOLD = 0.82   # below this, nothing is opened (so "steam" never opens Teams)
 CLOSE = 0.03       # two apps this close are both offered
-RESCAN_AFTER = 60  # seconds: a name that isn't found makes a new scan, at most this often
+RESCAN_AFTER = 60  # seconds: a name that isn't found makes a new scan (in the background), at most this often
+STALE = 3600       # a list this old is made again anyway, the next time you open something
+FRESH = 600        # a list this new is used as it is when the skill starts
 
 FILLER = {"uh", "uhh", "um", "umm", "erm", "er", "hmm", "like", "the", "my", "a", "an", "app", "application", "program",
           "please", "for", "me", "or", "something", "real", "quick", "again", "up", "that", "thing", "game", "some"}
@@ -307,20 +309,42 @@ class Skill:
         self._scan = scan or scan_pc
         self._cache = Path(mirage.data_dir) / "apps.json"
         self.apps, self.scanned_at = [], 0.0
+        self._lock, self._scanner = threading.Lock(), None
         try:
-            self.apps = json.loads(self._cache.read_text(encoding="utf-8")).get("apps", [])
-        except (OSError, ValueError):
+            saved = json.loads(self._cache.read_text(encoding="utf-8"))
+            self.apps, self.scanned_at = saved.get("apps", []), min(float(saved.get("at", 0)), time.time())
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
         if background:
-            threading.Thread(target=self.rescan, daemon=True, name="mirage-app-scan").start()
+            if not self.apps or time.time() - self.scanned_at > FRESH:
+                self.scan_soon()
         elif not self.apps:
             self.rescan()
+
+    def scan_soon(self):
+        """Make the list again in the background; nothing happens when that's already going on."""
+        with self._lock:
+            if self._scanner and self._scanner.is_alive():
+                return
+            self._scanner = threading.Thread(target=self.rescan, daemon=True, name="mirage-app-scan")
+            self._scanner.start()
+
+    def wait_for_scan(self, seconds):
+        scanner = self._scanner
+        if scanner:
+            scanner.join(seconds)
+
+    def scan_now(self):
+        """Make the list again and wait for it (or for the scan already going on)."""
+        self.scan_soon()
+        self.wait_for_scan(40)
 
     def rescan(self):
         try:
             apps = self._scan()
         except Exception as e:
             self.m.log(f"Couldn't scan for apps: {e}")
+            self.scanned_at = time.time()  # not again straight away
             return
         self.apps, self.scanned_at = apps, time.time()
         try:
@@ -331,9 +355,9 @@ class Skill:
     def _nicknames(self) -> dict:
         return self.m.settings.get("nicknames", {})
 
-    def find(self, q, games=False, raw=None) -> list:
-        """[(score, app)] for what you said, cleaned and as said (an app may be called "Something"); scans again
-        (at most once a minute) when nothing fits."""
+    def find(self, q, games=False, raw=None, wait=False) -> list:
+        """[(score, app)] for what you said, cleaned and as said (an app may be called "Something"). When nothing fits, a
+        new scan starts (at most once a minute): in the background, or waited for (wait)."""
         def look():
             pool = [a for a in self.apps if a.get("game")] if games else self.apps
             best = {}
@@ -343,9 +367,12 @@ class Skill:
                         best[a["key"]] = (s, a)
             return sorted(best.values(), key=lambda x: (-x[0], len(x[1]["name"])))
         found = look()
-        if not found and time.time() - self.scanned_at > RESCAN_AFTER:
-            self.rescan()
-            found = look()
+        age = time.time() - self.scanned_at
+        if not found and age > RESCAN_AFTER and wait:
+            self.scan_now()
+            return look()
+        if age > STALE or (not found and age > RESCAN_AFTER):
+            self.scan_soon()
         return found
 
     def claim(self, text):
@@ -356,6 +383,8 @@ class Skill:
             found = self.find(q, raw=raw) if q else []
             if found:
                 return self._decide(q, found)
+            if q and not self.apps:  # the very first scan isn't done: it's waited for, if nobody else wants this
+                return 0, lambda: self._open_after_scan(q, raw)
             return None
         m = PLAY.match(text)
         if m and self.m.settings.get("games_by_play", True):
@@ -367,6 +396,11 @@ class Skill:
             if re.search(r"\bgame\b", text) and any(a.get("game") for a in self.apps):
                 return 1, lambda: self._brain_pick(text)
         return None
+
+    def _open_after_scan(self, q, raw):
+        self.wait_for_scan(20)
+        found = self.find(q, raw=raw)
+        return self._decide(q, found)[1]() if found else f"I couldn't find {q} on this PC."
 
     def _decide(self, q, found):
         top = found[0][0]
@@ -419,7 +453,7 @@ class Skill:
     def run_tool(self, name, args):
         if name == "list_games":
             return ", ".join(sorted({a["name"] for a in self.apps if a.get("game")})) or "No games were found."
-        found = self.find(clean(args.get("name", "")))
+        found = self.find(clean(args.get("name", "")), wait=True)
         if not found:
             return (f"No app called {args.get('name', '')!r} was found on this PC, so nothing was opened. Tell the user; "
                     "they can give it a nickname under Skills, App opening.")
@@ -440,7 +474,7 @@ class Skill:
 
     def action(self, name, payload):
         if name == "rescan":
-            self.rescan()
+            self.scan_now()
         elif name == "nickname":
             nick = dict(self._nicknames())
             value = clean(payload.get("value", ""))[:40]

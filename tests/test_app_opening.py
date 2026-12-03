@@ -4,6 +4,8 @@ import importlib.util
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -112,6 +114,67 @@ class SkillTest(unittest.TestCase):
         c = self.skill.claim(text)
         return None if c is None else c[1]()
 
+    def test_an_unknown_name_doesnt_wait_for_a_scan(self):
+        """Nobody waits: the command goes to others at once, and the scan finds a new app for next time."""
+        go, started = threading.Event(), threading.Event()
+        new = dict(APPS[0], key="new", name="Brand New Thing", target="steam://rungameid/7", words=[])
+
+        def slow():
+            started.set()
+            go.wait(5)
+            return list(APPS) + [new]
+        self.skill._scan, self.skill.scanned_at = slow, 0
+        t = time.time()
+        self.assertIsNone(self.skill.claim("open brand new thing"))
+        self.assertLess(time.time() - t, 0.5)
+        self.assertTrue(started.wait(2))
+        self.assertIsNone(self.skill.claim("open brand new thing"))  # still looking: not a second scan
+        self.assertEqual(self.run_claim("open discord"), "Opening Discord.")  # the list it has works meanwhile
+        go.set()
+        self.skill.wait_for_scan(5)
+        self.assertEqual(self.run_claim("open brand new thing"), "Opening Brand New Thing.")
+
+    def test_scans_at_most_once_a_minute(self):
+        scans = len(self.scans)
+        for _ in range(3):
+            self.assertIsNone(self.skill.claim("open qwertyuiop"))
+        self.skill.wait_for_scan(5)
+        self.assertEqual(len(self.scans), scans)  # scanned a moment ago
+        self.skill.scanned_at = time.time() - 3700  # an hour old: looks again by itself, also when the name is known
+        self.run_claim("open discord")
+        self.skill.wait_for_scan(5)
+        self.assertEqual(len(self.scans), scans + 1)
+
+    def test_the_very_first_scan_is_waited_for_when_you_ask(self):
+        go = threading.Event()
+
+        def slow():
+            go.wait(5)
+            return list(APPS)
+        fresh = app_opening.Skill(Fake(Path(tempfile.mkdtemp())), scan=slow, background=True)
+        t = time.time()
+        c = fresh.claim("open discord")
+        self.assertLess(time.time() - t, 0.5)  # the claim itself never waits
+        go.set()
+        self.assertEqual(c[1](), "Opening Discord.")
+        c = fresh.claim("open discord")
+        self.assertEqual(c[0], 3)
+
+    def test_the_first_scan_found_nothing_by_that_name(self):
+        fresh = app_opening.Skill(Fake(Path(tempfile.mkdtemp())), scan=lambda: (time.sleep(0.2), list(APPS))[1], background=True)
+        c = fresh.claim("open qwertyuiop")
+        self.assertEqual(c[0], 0)  # if anyone else wants it, it's theirs
+        self.assertEqual(c[1](), "I couldn't find qwertyuiop on this PC.")
+
+    def test_a_fresh_list_isnt_scanned_again_at_every_start(self):
+        app_opening.Skill(self.m, scan=self.scan, background=True).wait_for_scan(5)
+        self.assertEqual(len(self.scans), 1)  # setUp's, a moment ago
+
+    def test_the_brain_may_wait_for_a_scan(self):
+        new = dict(APPS[0], key="new", name="Brand New Thing", target="steam://rungameid/7", words=[])
+        self.skill._scan, self.skill.scanned_at = lambda: list(APPS) + [new], 0
+        self.assertEqual(self.skill.run_tool("open_app", {"name": "brand new thing"}), "Opened Brand New Thing.")
+
     def test_open_starts_the_app(self):
         self.assertEqual(self.run_claim("open uhh discord or something"), "Opening Discord.")
         self.assertEqual(self.m.started, ["shell:AppsFolder\\com.squirrel.Discord.Discord"])
@@ -152,7 +215,9 @@ class SkillTest(unittest.TestCase):
     def test_an_app_installed_since_the_last_scan_is_found(self):
         self.skill.apps = [a for a in APPS if a["name"] != "Spotify"]
         self.skill.scanned_at = 0
-        self.assertEqual(self.run_claim("open spotify"), "Opening Spotify.")
+        self.assertIsNone(self.skill.claim("open spotify"))  # looks for it in the background...
+        self.skill.wait_for_scan(5)
+        self.assertEqual(self.run_claim("open spotify"), "Opening Spotify.")  # ... and has it the next time
 
     def test_the_brain_can_open_apps(self):
         [(name, _, _), *_] = self.skill.tools()

@@ -4,7 +4,7 @@
     {
       "id": "apps",
       "name": "App opening",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "min_mirage": "3.2.0",
       "summary": "Opens any app or game by name, even half-said, like “open uhh discord”.",
       "try": "open Discord",
@@ -37,13 +37,13 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "5fcea21451dd59e09dbd739a33fb7758a712a642b5c6ec639997cf0b27624051",
+          "sha256": "5f74e31c8163cef77d15cd504b88a5413a37622ce5ec4b39d45872b7288d71b9",
           "size": 708
         },
         {
           "path": "skill.py",
-          "sha256": "639b392e0c79a09edde467732bfd9cc223e908c98ffe4de7aca4f38cc2452668",
-          "size": 19861
+          "sha256": "3c90e1e477fbf0b34e9fc1a8fd9455b36206cac0a524159637ed86338435ae0a",
+          "size": 21534
         }
       ]
     },
@@ -293,15 +293,18 @@
     {
       "id": "weather",
       "name": "Weather",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "min_mirage": "3.6.0",
-      "summary": "Today's and tomorrow's weather for your city, or any city you name. Free, from Open-Meteo, no account needed.",
+      "summary": "The weather now, on any day up to two weeks ahead, or at an hour, for your city or any city you name. Free, from Open-Meteo, no account needed.",
       "try": "what's the weather",
       "icon": "cloud",
       "always_tools": true,
       "phrases": [
         "what's the weather",
         "will it rain tomorrow",
+        "will it rain at <time>",
+        "weather on <day>",
+        "weather this weekend",
         "how cold is it",
         "weather in <city>"
       ],
@@ -340,13 +343,13 @@
       "files": [
         {
           "path": "skill.json",
-          "sha256": "ba99abcb1c0473eebefd5bc8a56e0394dac9941ff7d11877ef6b833e35a239b2",
-          "size": 889
+          "sha256": "4fd2cf54df17a9fe06f515bf38f04bbf5f1045322e78e10e10fa3e0f31aaa108",
+          "size": 993
         },
         {
           "path": "skill.py",
-          "sha256": "009f256b6976c0557fbc172810c1eaf9a855b5cf4c43bb1d4bfd64c4d9160bef",
-          "size": 5903
+          "sha256": "95e0df1b140e6ccdf37abf0eeeca2353f88a829eb17b4318dad53a9de1df4640",
+          "size": 17426
         }
       ]
     }
