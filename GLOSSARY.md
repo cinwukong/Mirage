@@ -36,6 +36,11 @@ update that brought skills.
 A skill taking over one of Mirage's own settings when it's added, once (Spotify takes your saved playlists).
 _Avoid_: migration
 
+**Home item**:
+Something a skill shows on the strip under the orb: a running timer, the next reminder, what just rang. Skills offer them
+as data (`home()`); the page draws them.
+_Avoid_: widget, card
+
 ## Commands
 
 **Command**:

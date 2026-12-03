@@ -184,6 +184,34 @@ input[type=range]:focus-visible { outline-offset: 8px; }
 .hint { margin: 0; color: var(--muted); font-size: 14px; max-width: 60ch; }
 .hint.err { color: var(--bad); }
 
+/* what skills show under the orb: timers, the next reminder. It stays at the top of a long conversation. */
+.strip { width: 100%; max-width: 720px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  position: sticky; top: -30px; z-index: 2; padding-block: 8px; margin-block: -8px; background: var(--ground); box-shadow: 0 6px 10px var(--ground); }
+.strip:empty { display: none; }
+.strip-item { display: flex; align-items: center; gap: 10px; min-height: 52px; max-width: 100%; min-width: 0; padding: 5px 6px 5px 12px;
+  border-radius: var(--r-m); border: 1px solid var(--line); background: var(--panel); }
+.strip-item > svg.i { color: var(--icon); }
+.strip-item .t { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.strip-item .name { overflow-wrap: anywhere; }
+.strip-item .sub { color: var(--muted); font-size: 13px; }
+.strip-item .left { font: 600 20px/1 var(--display); font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: right; padding-left: 6px; }
+.strip-item .icon-btn { width: 36px; height: 36px; }
+.strip-item .icon-btn svg.i { width: 17px; height: 17px; }
+.strip-item .acts { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 4px; }
+.strip-item .dial { width: 26px; height: 26px; flex: 0 0 auto; transform: rotate(-90deg); fill: none; stroke-width: 2.5; stroke: var(--line-hi); }
+.strip-item .dial .run { stroke: var(--violet-hi); stroke-linecap: round; }
+.strip-item.rang { border-color: rgba(227, 184, 96, .55); background: #221b1f; }
+.strip-item.rang > svg.i { color: var(--gold); }
+.strip-item.more { color: var(--text-2); cursor: pointer; padding: 5px 14px; font-size: 14px; }
+.strip-item.more:hover { background: var(--panel-2); color: var(--text); }
+@media (max-width: 560px) {
+  .strip-item { width: 100%; }
+  .strip-item .t { flex: 1; }
+  .strip-item.which, .strip-item.rang { flex-wrap: wrap; }
+  .strip-item.which .t, .strip-item.rang .t { flex-basis: calc(100% - 46px); }
+}
+@media (max-width: 560px), (max-height: 640px) { .strip { position: static; } }
+
 .convo { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 16px; }
 .line { display: flex; flex-direction: column; gap: 4px; animation: rise .3s var(--ease); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }

@@ -129,6 +129,7 @@ class Bridge:
             "whats_new": a.whats_new_pending,
             "name": e.memory.name(),
             "skills": e.skillset.info(),
+            "home": e.skillset.home(),
             "catalog": e.skill_catalog,
         }
 
@@ -514,6 +515,10 @@ class Bridge:
         r = self._app.engine.skillset.action(str(sid), str(name), payload or {})
         return r if isinstance(r, dict) else {"message": str(r or "")}
 
+    def home_action(self, sid, name, key):
+        """A button on the strip under the orb: what to say about it (nothing, usually)."""
+        return {"message": self._app.engine.skillset.home_action(str(sid), str(name), str(key))}
+
     def skills_picked(self):
         """The picker has been shown (it only opens by itself once)."""
         self._app.engine.update_config({"skills_picked": True})
@@ -758,10 +763,15 @@ class App:
     def push(self, kind, data=None):
         self.events.append([kind, data])
 
+    _home_changed = False
+
     def drain(self):
         out = []
         while self.events:
             out.append(self.events.popleft())
+        if self._home_changed and getattr(self, "engine", None) is not None:
+            self._home_changed = False
+            out.append(["home", self.engine.skillset.home()])
         if self.level is not None:
             out.append(["level", self.level])
             self.level = None
@@ -777,6 +787,9 @@ class App:
             return
         if kind == "speech_started":  # the voice started a whole reply and won't say where it is
             self.holo.call("caption_started", data)
+            return
+        if kind == "home":  # the page gets it when it asks for news, however often it changed
+            self._home_changed = True
             return
         if kind == "interrupted":  # you talked over Mirage
             self.holo.call("caption_stop")

@@ -53,13 +53,14 @@ const ICONS = {
   open: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5H5V6h5"/>',
   keys: '<rect x="3" y="7" width="8" height="10" rx="2"/><rect x="13" y="7" width="8" height="10" rx="2"/>',
   run: '<path d="m5 8 4 4-4 4M11 16h8"/>',
+  repeat: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
 };
 function icon(name) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("class", "i");
   s.setAttribute("viewBox", "0 0 24 24");
   s.setAttribute("aria-hidden", "true");
-  s.innerHTML = ICONS[name] || ICONS.apps;
+  s.innerHTML = Object.hasOwn(ICONS, name) ? ICONS[name] : ICONS.apps;
   return s;
 }
 
@@ -96,6 +97,7 @@ async function boot() {
   applyStatus(S.status[0], S.status[1]);
   setMuted(S.muted);
   renderConvo();
+  renderStrip();
   renderChips();
   renderQuiet();
   show(S.start_page || "home");
@@ -180,6 +182,7 @@ function onEvent(kind, data) {
     case "reply_part": case "reply_end": growLine(data[0], data[1]); break;
     case "system": addLine("sys", data); break;
     case "muted": setMuted(data); break;
+    case "home": S.home = data; renderStrip(); break;
     case "show_page": show(data); break;
     case "state":
       Object.assign(S, data);
@@ -278,6 +281,81 @@ function afterLines() {
   $("#orb").classList.toggle("small", S.messages.length > 0);
   const sc = $("#homeScroll");
   sc.scrollTop = sc.scrollHeight;
+}
+/* the strip under the orb: what skills show there (skillkit.home_items). Their words and buttons are data: nothing of it is
+   ever markup or code. */
+let stripAsks = "";      // the item whose x asked which ("skill/key")
+let stripTimer = null;   // runs only while something counts down
+const clockLeft = s => {
+  s = Math.max(0, Math.ceil(s - 0.05));
+  const two = n => String(n).padStart(2, "0"), hrs = Math.floor(s / 3600), mins = Math.floor(s % 3600 / 60);
+  return hrs ? `${hrs}:${two(mins)}:${two(s % 60)}` : `${mins}:${two(s % 60)}`;
+};
+function renderStrip() {
+  const box = $("#strip"), rows = [...box.children];
+  const at = document.activeElement, inStrip = box.contains(at) ? at.closest(".strip-item") : null;
+  const before = inStrip ? { id: inStrip.dataset.id, act: at.dataset.act, n: rows.indexOf(inStrip) } : null;
+  const items = (S.home || []).flatMap(s => s.items.map(it => ({ ...it, skill: s.skill, id: s.skill + "/" + it.key })));
+  if (!items.some(it => it.id === stripAsks && it.ask)) stripAsks = "";
+  box.textContent = "";
+  box.append(...items.map(stripItem));
+  for (const s of S.home || [])
+    if (s.more) box.append(h("button", { class: "strip-item more", type: "button", "data-id": s.skill + "/more", "data-act": "more",
+      onclick: () => openSkillPage(s.skill, s.more.page, "") }, s.more.label));
+  clearInterval(stripTimer);
+  stripTimer = items.some(it => it.ends) ? setInterval(tickStrip, 250) : null;
+  tickStrip();
+  if (!before) return;
+  // the keyboard stays where it was; when that's gone, on what took its place
+  const now = [...box.children], same = now.find(r => r.dataset.id === before.id);
+  const button = r => r && (r.matches("button") ? r : r.querySelector("button"));
+  const to = same ? [same, ...same.querySelectorAll("[data-act]")].find(b => b.matches("button") && b.dataset.act === before.act) || button(same)
+    : button(now[Math.min(before.n, now.length - 1)]);
+  (to || $("#askInput")).focus();
+}
+function stripItem(it) {
+  const row = h("div", { class: "strip-item", "data-id": it.id, role: "group", "aria-label": it.title });
+  const press = name => api().home_action(it.skill, name, it.key).then(r => { if (r && r.message) toast(r.message, 4000); });
+  const act = b => h("button", { class: "btn small " + (b.style || ""), type: "button", "data-act": b.action, onclick: () => { stripAsks = ""; press(b.action); } }, b.label);
+  const words = (title, sub) => h("div", { class: "t" }, h("span", { class: "name" }, title), sub ? h("span", { class: "sub" }, sub) : null);
+  if (it.id === stripAsks) {
+    row.classList.add("which");
+    row.append(icon(it.icon || "bell"), words(it.ask.title), h("div", { class: "acts" }, ...it.ask.choices.map(act),
+      h("button", { class: "btn small", type: "button", "data-act": "keep", onclick: () => { stripAsks = ""; renderStrip(); } }, "Keep it")));
+    return row;
+  }
+  if (it.rang) row.classList.add("rang");
+  if (it.ends) {
+    row.dataset.ends = it.ends;
+    row.dataset.secs = it.secs;
+    const dial = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    dial.setAttribute("class", "dial");
+    dial.setAttribute("viewBox", "0 0 26 26");
+    dial.setAttribute("aria-hidden", "true");
+    dial.innerHTML = '<circle cx="13" cy="13" r="11"/><circle class="run" cx="13" cy="13" r="11" pathLength="100"/>';
+    row.append(dial, words(it.title, it.sub), h("span", { class: "left", role: "timer" }));
+  } else row.append(icon(it.icon || "bell"), words(it.title, it.sub));
+  if (it.buttons) row.append(h("div", { class: "acts" }, ...it.buttons.map(act)));
+  if (it.ask || it.cancel) {
+    const label = "Cancel: " + it.title;
+    const x = h("button", { class: "icon-btn del", type: "button", title: "Cancel", "aria-label": label, "data-act": "x" }, icon("close"));
+    if (it.ask) x.addEventListener("click", () => { stripAsks = it.id; renderStrip(); });
+    else confirmTwice(x, on => {
+      x.classList.toggle("armed", on);
+      x.title = on ? "Click again to cancel it" : "Cancel";
+      x.setAttribute("aria-label", on ? "Click again to cancel it" : label);
+    }, () => press(it.cancel));
+    row.append(x);
+  }
+  return row;
+}
+function tickStrip() {
+  for (const row of $$("#strip [data-ends]")) {
+    const left = row.dataset.ends - Date.now() / 1000, el = row.querySelector(".left"), text = clockLeft(left);
+    if (el.textContent === text) continue;
+    el.textContent = text;
+    row.querySelector(".run").setAttribute("stroke-dasharray", Math.max(0, Math.min(100, left / row.dataset.secs * 100)).toFixed(1) + " 100");
+  }
 }
 function sendAsk() {
   const i = $("#askInput");

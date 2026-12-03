@@ -125,6 +125,9 @@ class SkillEnv:
         self.e.emit("reminder", text)  # a notification, for when you're away from the PC
         self.e.voice.say(text)
 
+    def home_changed(self):
+        self.e.emit("home")
+
     def media(self, action):
         self.e.actions.media(action)
 

@@ -3,6 +3,12 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.13.0
+- Timers and reminders on Home: running timers count down under the orb, with your next reminder and a cancel button. When one rings, snooze it or mark it done there. Needs Calendar 1.1.0 (Mirage updates it by itself).
+- Calendar 1.1.0: repeating reminders, like “remind me every Monday at 8 to take out the bins”: every day, weekdays, days of the week, every few days or weeks, or a day of the month. Missed ones are said once.
+- Calendar 1.1.0: say “snooze” (10 minutes) or “snooze 20 minutes” within 5 minutes after something rings.
+- Calendar 1.1.0: timers stay right when the clocks change, and “an hour and a half” is understood.
+
 ## 3.12.0
 - Faster replies: Mirage starts talking as soon as its first sentence is written, instead of waiting for the whole answer. The line in the conversation grows along.
 - Stop it any time: “mirage, stop” (or cancel, or never mind) while it thinks or talks, the new Stop button, or Esc in Mirage’s window. That also stops what it’s doing on your PC.

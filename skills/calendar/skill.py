@@ -1,15 +1,22 @@
 """
-Calendar: timers (named, listed, cancelled, and kept through a restart), reminders at a time or on a weekday
-("friday at 3"), and the to-do list. Everything is kept inside Mirage, in this skill's settings.
+Calendar: timers (named, listed, cancelled, and kept through a restart), reminders at a time, on a weekday ("friday at 3")
+or again and again ("every monday at 8"), snooze, and the to-do list. Everything is kept inside Mirage, in this skill's
+settings.
 
-A timer or reminder rings through Mirage's alarm: two beeps, a notification, and Mirage says it.
+A timer or reminder rings through Mirage's alarm: two beeps, a notification, and Mirage says it. Timers (and "in 20
+minutes") count real time; reminders keep the clock time you said, also when the clocks change.
 """
 
+import calendar
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 
-MISSED_TIMER = timedelta(hours=1)  # a timer that ended longer ago than this while Mirage was closed is dropped quietly
+MISSED_TIMER = 3600  # seconds: a timer that ended longer ago than this while Mirage was closed is dropped quietly
+LATE = timedelta(minutes=5)  # a reminder this late was missed (Mirage was closed, or the PC asleep): it says so
+RANG_TIME = 300      # seconds you can snooze what rang
+SNOOZE = 600         # seconds, when you don't say how long
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 TODO = r"(?:to ?do|to-do|todo)"
 
@@ -27,7 +34,8 @@ UNIT = r"(?:hours?|minutes?|mins?|seconds?|secs?)"
 
 def parse_duration(text):
     """'five minutes', 'one hour and thirty minutes', 'two and a half minutes', '90 seconds' -> seconds."""
-    tokens = text.replace("-", " ").split()
+    text = re.sub(r"\b(\w+) (hour|minute)s? and a half\b", r"\1 and a half \2s", text.replace("-", " "))
+    tokens = text.split()
     seconds = 0.0
     for i, tok in enumerate(tokens):
         if not re.fullmatch(UNIT, tok):
@@ -124,19 +132,29 @@ def parse_clock(t):
             h += 12
         if ampm == "am" and h == 12:
             h = 0
-        return h, mi, ampm is not None, " ".join(tokens[i:j])
+        sure = ampm is not None or bool(re.fullmatch(r"0\d", tokens[i + 1]))  # "at 03:00" is the morning
+        return h, mi, sure, " ".join(tokens[i:j])
     return None
 
 
-def parse_when(text, now):
-    """'in 20 minutes', 'at 5 pm', 'tomorrow at nine', 'friday at 3', 'on monday' -> (datetime or None, the rest)."""
+def tidy(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_in(text):
+    """'in 20 minutes' -> (seconds, the rest) or None."""
     t = normalize(text)
-    tidy = lambda s: re.sub(r"\s+", " ", s).strip()
     m = re.search(rf"\bin ((?:[\w-]+ ){{1,5}}?{UNIT})\b(?: and ((?:[\w-]+ ){{1,3}}?(?:minutes?|mins?|seconds?)))?", t)
-    if m:
-        secs = parse_duration(m.group(0))
-        if secs > 0:
-            return now + timedelta(seconds=secs), tidy(t[:m.start()] + " " + t[m.end():])
+    secs = parse_duration(m.group(0)) if m else 0
+    return (secs, tidy(t[:m.start()] + " " + t[m.end():])) if secs > 0 else None
+
+
+def parse_when(text, now):
+    """'at 5 pm', 'tomorrow at nine', 'friday at 3', 'on monday', 'in 20 minutes' -> (datetime or None, the rest)."""
+    t = normalize(text)
+    soon = parse_in(t)
+    if soon:
+        return now + timedelta(seconds=soon[0]), soon[1]
     day, rest = None, t
     wd = re.search(r"\b(?:on |next |this )?(" + "|".join(DAYS) + r")\b", t)
     if wd:
@@ -170,9 +188,159 @@ def parse_when(text, now):
     return when, tidy(rest)
 
 
+# ---- repeats: {"unit": "day", "n": 3}, {"unit": "week", "n": 1, "days": [0, 3]} or {"unit": "month", "n": 1, "day": 15} ----
+CANT_REPEAT = ("I can repeat a reminder every day, on weekdays, on days of the week, every few days or weeks, or on a day of "
+               "the month.")
+ONES_TH = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth",
+           "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth")
+NTH = {w: i + 1 for i, w in enumerate(ONES_TH)} | {"thirtieth": 30, "last": 31, "thirty first": 31} | \
+      {f"twenty {w}": 21 + i for i, w in enumerate(ONES_TH[:9])}
+_DAY = "(?:" + "|".join(DAYS) + ")"
+_DAYS = rf"{_DAY}s?(?:(?: and| or)? (?:(?:every|each|on) )?{_DAY}s?)*"
+_NTH = r"(?:\d{1,2}(?:st|nd|rd|th)?|" + "|".join(sorted(NTH, key=len, reverse=True)) + ")"
+_PART = r"(?: (?P<part>morning|afternoon|evening|night))?"
+_EVERY = r"(?:every|each)"
+PARTS = {"morning": 9, "afternoon": 14, "evening": 19, "night": 21}
+REPEATS = [(kind, re.compile(p)) for kind, p in (
+    ("never", rf"\b{_EVERY} (?:(?!{_DAY})[\w-]+ )?(?:minutes?|mins?|hours?|years?|quarters?|seconds)\b"),
+    ("never", rf"\b(?:on )?(?:the )?(?:{_NTH}) (?:{_DAY}|weekday|weekend|week) (?:of|in) (?:{_EVERY}|the) month\b"),
+    ("never", rf"(?<=remind me )(?:once|twice|[\w-]+ times) (?:a|per|{_EVERY}) (?:day|week|month|hour)\b"),
+    ("day", rf"\b{_EVERY} (?:single )?(?:day(?: in the (?P<part2>morning|afternoon|evening))?|(?P<part>morning|afternoon|evening|night))\b"),
+    ("day", r"\b(?:daily|everyday)\b"),
+    ("weekday", rf"\b(?:{_EVERY} (?:week ?day|work ?day)|(?:on |all )?weekdays){_PART}\b"),
+    ("weekend", rf"\b(?:{_EVERY} weekend|(?:on |all )?weekends){_PART}\b"),
+    ("n", rf"\b{_EVERY} (?P<n>[\w-]+) (?P<unit>day|week|month)s?(?: on (?:the )?(?:(?P<days>{_DAYS})|(?P<nth>{_NTH})))?{_PART}\b"),
+    ("week", rf"\b{_EVERY} (?P<n>other|second|third|fourth|2nd|3rd|4th) (?P<days>{_DAY}s?){_PART}\b"),
+    ("week", rf"\b{_EVERY} (?P<days>{_DAYS}){_PART}\b"),
+    ("week", rf"\b(?:on )?(?P<days>{_DAY}s(?:(?: and)? {_DAY}s?)*){_PART}\b"),
+    ("week", rf"\b(?:{_EVERY} week|weekly)(?: on (?P<days>{_DAYS}))?{_PART}\b"),
+    ("month", rf"\b(?:on )?(?:the )?(?P<nth>{_NTH})(?: day)? (?:of|in) {_EVERY} month\b"),
+    ("month", rf"\b(?:{_EVERY} month|monthly)(?: on (?:the )?(?P<nth>{_NTH})(?: day)?)?\b"),
+    ("month", rf"\b{_EVERY} (?P<nth>\d{{1,2}}(?:st|nd|rd|th))(?: of the month)?\b"),
+)]
+START = re.compile(rf"\b(?:starting|beginning|from)(?: on)?(?: next)? (today|tomorrow|{_DAY})\b")
+
+
+def _nth(word):
+    word = (word or "").replace("-", " ")
+    m = re.match(r"\d+", word)
+    n = int(m.group(0)) if m else NTH.get(word, 0)
+    return n if 1 <= n <= 31 else None
+
+
+def _count(word):
+    word = (word or "1").replace("-", " ")
+    n = {"other": 2, "second": 2, "third": 3, "fourth": 4, "2nd": 2, "3rd": 3, "4th": 4}.get(word) or NUM_WORDS.get(word) or (int(word) if word.isdigit() else 0)
+    return n if 1 <= n <= 365 else None
+
+
+def parse_every(text):
+    """The repeat in words like 'remind me every monday at 8 to ...': (rule, the rest, part of the day) or None when there
+    isn't one. The rule is None when it's a repeat this can't do. A repeat is said before what to remind you of, or at the
+    end: "remind me friday to write the weekly report" has none."""
+    t = normalize(text.replace("'s", "s") if re.search(r"day's\b", text) else text)
+    t = re.sub(rf"\b(?:(?:{_EVERY}|from|on) )?mondays? (?:to|through|thru|until|till) fridays?\b", "every weekday", t)
+    what = re.search(r" (?:to|that|about) ", t)
+    head = what.start() if what else len(t)
+    for kind, p in REPEATS:
+        for m in p.finditer(t):
+            after = t[m.end():].strip()
+            if m.end() > head and after and not re.match(r"(?:at|starting|beginning|from|in the (?:morning|afternoon|evening))\b", after):
+                continue
+            g = m.groupdict()
+            if kind == "never":
+                return None, t, ""
+            rule = {"day": {"unit": "day", "n": 1}, "weekday": {"unit": "week", "n": 1, "days": [0, 1, 2, 3, 4]},
+                    "weekend": {"unit": "week", "n": 1, "days": [5, 6]}}.get(kind)
+            if rule is None:
+                n = _count(g.get("n"))
+                unit = g.get("unit") or kind
+                if n is None:
+                    continue
+                rule = {"unit": unit, "n": n}
+                if unit == "week":
+                    rule["days"] = sorted({DAYS.index(d) for d in re.findall(_DAY, g.get("days") or "")})
+                elif unit == "month":
+                    rule["day"] = _nth(g.get("nth"))
+                    if g.get("days") or g.get("nth") and not rule["day"]:
+                        return None, t, ""
+                elif g.get("days") or g.get("nth"):
+                    return None, t, ""
+            rest = tidy(t[:m.start()] + " " + t[m.end():])
+            part = g.get("part") or g.get("part2") or ""
+            return rule, rest, part
+    return None
+
+
+def first_time(rule, start, hour, minute, now):
+    """The first time from start (a date) that's still ahead. Fills in what wasn't said: the weekday, the day of the month."""
+    if rule["unit"] == "month":
+        rule["day"] = rule.get("day") or start.day
+        y, mo = start.year, start.month
+        for _ in range(14):
+            d = datetime(y, mo, min(rule["day"], calendar.monthrange(y, mo)[1]), hour, minute)
+            if d > now and d.date() >= start:
+                return d
+            y, mo = (y, mo + 1) if mo < 12 else (y + 1, 1)
+    if rule["unit"] == "week":
+        rule["days"] = rule.get("days") or [start.weekday()]
+    d = datetime(start.year, start.month, start.day, hour, minute)
+    while d <= now or (rule["unit"] == "week" and d.weekday() not in rule["days"]):
+        d += timedelta(days=1)
+    return d
+
+
+def next_time(rule, when):
+    n = max(1, int(rule.get("n", 1)))
+    if rule["unit"] == "month":
+        months = when.year * 12 + when.month - 1 + n
+        y, mo = months // 12, months % 12 + 1
+        return when.replace(year=y, month=mo, day=min(int(rule["day"]), calendar.monthrange(y, mo)[1]))
+    if rule["unit"] == "day":
+        return when + timedelta(days=n)
+    if not rule.get("days"):
+        return when + timedelta(days=7 * n)
+    monday = when.date() - timedelta(days=when.weekday())
+    d = when
+    while True:
+        d += timedelta(days=1)
+        if d.weekday() in rule["days"] and (d.date() - monday).days // 7 % n == 0:
+            return d
+
+
+def say_every(rule):
+    n = rule.get("n", 1)
+    if rule["unit"] == "day":
+        return "every day" if n == 1 else f"every {n} days"
+    if rule["unit"] == "month":
+        d = rule["day"]
+        if d == 31:
+            return "on the last day of every month" if n == 1 else f"every {n} months on the last day"
+        th = "th" if 10 < d < 14 else {1: "st", 2: "nd", 3: "rd"}.get(d % 10, "th")
+        return f"every {'month' if n == 1 else f'{n} months'} on the {d}{th}"
+    if rule["days"] == [0, 1, 2, 3, 4] and n == 1:
+        return "every weekday"
+    names = [DAYS[d].capitalize() for d in rule["days"]]
+    days = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+    return f"every {days}" if n == 1 else f"every {n} weeks on {days}"
+
+
+def say_day(dt, now):
+    ahead = (dt.date() - now.date()).days
+    return "today" if ahead == 0 else "tomorrow" if ahead == 1 else "yesterday" if ahead == -1 else \
+        f"on {dt:%A}" if -7 < ahead < 7 else f"on {dt:%A} {dt.day} {dt:%B}"
+
+
+def short_time(dt, now):
+    """For the Home page: 'Today 17:00', 'Monday 08:00'."""
+    return f"{upper_first(re.sub('^on ', '', say_day(dt, now)))} {dt:%H:%M}"
+
+
 def say_time(dt, now):
     if dt.date() == now.date():
         return f"at {dt:%H:%M}"
+    if dt.date() < now.date():
+        return f"{say_day(dt, now)} at {dt:%H:%M}"
     if dt.date() == now.date() + timedelta(days=1):
         return f"tomorrow at {dt:%H:%M}"
     if dt.date() < now.date() + timedelta(days=7):
@@ -196,8 +364,20 @@ REMIND_LIST = re.compile(r"\b(?:what are|list|read|tell me) (?:all )?my reminder
 REMIND_CLEAR = re.compile(r"\b(?:cancel|clear|delete|remove) (?:all )?(?:of )?my reminders\b")
 REMIND_DROP = re.compile(r"^(?:cancel|delete|remove) (?:the |my )?reminder (?:to|about|for|that) (.+)$")
 REMIND_DROP_ONE = re.compile(r"^(?:cancel|delete|remove) (?:the |my )?(?:last |latest )?reminder$")
-REMIND_ADD = re.compile(r"^(?:please )?(?:remind me|(?:set|add|make|create) (?:a |an )?reminder)\b")
-REMIND_WORDS = re.compile(r"^(?:please )?(?:set|add|make|create) (?:a |an )?reminder(?: for| at)?")
+_OFTEN = r"(?:(daily|weekly|monthly|repeating|recurring) )?"
+REMIND_ADD = re.compile(rf"^(?:please )?(?:remind me|(?:set|add|make|create) (?:a |an |my )?{_OFTEN}reminder)\b")
+REMIND_WORDS = re.compile(rf"^(?:please )?(?:set|add|make|create) (?:a |an |my )?{_OFTEN}reminder(?: for| at)?")
+# when first: "every monday at 8 remind me to ..."
+REMIND_AFTER = re.compile(rf"^(?:please )?((?:every|each|daily|weekly|monthly|weekdays|weekends|on|at|in|tomorrow|next|this|{_DAY}s?)\b"
+                          r".{0,60}?),? (?:please )?remind me (.+)$")
+REMIND_STOP = re.compile(r"^(?:please )?(?:stop|quit) reminding me (?:to|about|that|of) (.+)$")
+REMIND_SKIP = re.compile(r"^(?:please )?skip (?:the |my )?(?:next )?reminder (?:to|about|for|that) (.+)$")
+REMIND_NAMED = re.compile(r"^(?:cancel|delete|remove|skip) (?:the |my )?(.+?) reminder$")
+JUST_ONCE = re.compile(rf"\b(?:(?:just |only )?(?:this (?:time|one|week|month|{_DAY})|(?:the )?next(?: one| time)?|once|today|tomorrow|the first))\b")
+ALL_OF_IT = re.compile(r"\b(?:every ?(?:time|one|day|week|month)?|all(?: of (?:them|it))?|(?:the )?(?:whole )?series|forever|for good|"
+                       r"always|both|completely)\b")
+SNOOZE_IT = re.compile(r"^(?:please )?(?:(?:hit |press )?snooze\b(.*)|"
+                       r"remind me again((?: (?:in|at|on|next|tomorrow)\b(?:(?! to ).)*)?))$")
 TIMER_REMIND = re.compile(r"^remind me in [\w\s-]+$")  # "remind me in 5 minutes": nothing to remind of, so a timer
 STOP_WORDS = {"it", "that", "this", "them", "those", "these", "the", "a", "an", "my", "off", "item", "one"}
 TODO_ADD = re.compile(rf"^(?:add|put) (.+?) (?:to|on) (?:my |the )?{TODO}(?: list)?$")
@@ -210,11 +390,15 @@ TODO_CLEAR = re.compile(rf"^(?:clear|empty|wipe|delete) (?:my |the )?{TODO}(?: l
 
 
 class Skill:
-    def __init__(self, mirage, now=None, ticker=True):
+    def __init__(self, mirage, now=None, ticker=True, clock=None, local=None):
         self.m = mirage
-        self.now = now or datetime.now
+        # real time (seconds) and the clock on the wall: they part when the clocks change
+        self.clock = clock or ((lambda: now().timestamp()) if now else time.time)
+        self.local = local or datetime.fromtimestamp
+        self.now = now or (lambda: self.local(self.clock()))
         self.lock = threading.RLock()
         self._stop = threading.Event()
+        self._day = self.now().date()
         self._move_in()
         self._missed = self._closed_meanwhile()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="mirage-calendar") if ticker else None
@@ -231,9 +415,24 @@ class Skill:
 
     def _put(self, key, items):
         self.m.settings.set(key, items)
+        if key != "todos":
+            self._tell_home()
+
+    def _tell_home(self):
+        tell = getattr(self.m, "home_changed", None)  # (Mirage 3.13 and newer)
+        if tell:
+            tell()
+
+    @staticmethod
+    def _end(x):
+        """When a timer ends, in real time. (Before 1.1.0 it was kept as the clock time.)"""
+        return float(x["end"]) if "end" in x else datetime.fromisoformat(x["ends"]).timestamp()
+
+    def _due(self, r):
+        return float(r["at"]) <= self.clock() if "at" in r else datetime.fromisoformat(r["when"]) <= self.now()
 
     def _new_id(self):
-        ids = [x["id"] for k in ("timers", "reminders") for x in self._get(k) if isinstance(x.get("id"), int)]
+        ids = [x["id"] for k in ("timers", "reminders", "rang") for x in self._get(k) if isinstance(x.get("id"), int)]
         return max(ids + [0]) + 1
 
     def _move_in(self):
@@ -258,15 +457,14 @@ class Skill:
 
     def _closed_meanwhile(self):
         """Timers that ended while Mirage was closed: the recent ones ring once, older ones are dropped."""
-        now, missed = self.now(), []
+        now, missed = self.clock(), []
         with self.lock:
             timers = self._get("timers")
-            just = now - timedelta(seconds=5)  # ended a moment ago (the skill was just reloaded): it rings as usual
+            just = now - 5  # ended a moment ago (the skill was just reloaded): it rings as usual
             for x in timers:
-                ends = datetime.fromisoformat(x["ends"])
-                if ends <= just and now - ends <= MISSED_TIMER:
+                if self._end(x) <= just and now - self._end(x) <= MISSED_TIMER:
                     missed.append(f"Your {self._name(x)}timer ended while I was closed.")
-            self._put("timers", [x for x in timers if datetime.fromisoformat(x["ends"]) > just])
+            self._put("timers", [x for x in timers if self._end(x) > just])
         return missed
 
     # ---- ringing ----
@@ -280,21 +478,55 @@ class Skill:
     def tick(self):
         if self._stop.is_set():
             return  # reloaded: the new one rings from here
-        now, ring = self.now(), self._missed
-        self._missed = []
+        ring, self._missed = self._missed, []
         with self.lock:
-            timers, reminders = self._get("timers"), self._get("reminders")
-            due_t = [x for x in timers if datetime.fromisoformat(x["ends"]) <= now]
-            due_r = [r for r in reminders if datetime.fromisoformat(r["when"]) <= now]
+            now, t = self.now(), self.clock()
+            timers, reminders, rang = self._get("timers"), self._get("reminders"), self._get("rang")
+            due_t = sorted([x for x in timers if self._end(x) <= t], key=self._end)
+            due_r = [r for r in reminders if self._due(r)]
+            fresh = [x for x in rang if abs(t - x["rang"]) < RANG_TIME]
+            for x in due_t:
+                ring.append(f"Your {self._name(x)}timer is done.")
+                fresh.append({"id": x["id"], "kind": "timer", "label": x.get("label", ""), "secs": x["secs"], "rang": t})
+            for r in due_r:
+                ring.append(self._reminder_text(r, now))
+                fresh.append({"id": r["id"], "kind": "reminder", "text": r["text"], "rang": t}
+                             | ({"every": r["every"]} if r.get("every") else {}))
             if due_t:
                 self._put("timers", [x for x in timers if x not in due_t])
             if due_r:
-                self._put("reminders", [r for r in reminders if r not in due_r])
-        for x in sorted(due_t, key=lambda x: x["ends"]):
-            ring.append(f"Your {self._name(x)}timer is done.")
-        ring += [f"Reminder: {r['text']}" for r in due_r]
+                self._put("reminders", self._sorted([r for r in reminders if r not in due_r]
+                                                    + [self._gone_on(r, now) for r in due_r if r.get("every")]))
+            if fresh != rang:
+                self._put("rang", fresh)
+            if now.date() != self._day:  # "Tomorrow" is "Today" now
+                self._day = now.date()
+                self._tell_home()
         for text in ring:
             self.m.alarm(text)
+
+    @staticmethod
+    def _sorted(reminders):
+        return sorted(reminders, key=lambda r: r["when"])
+
+    @staticmethod
+    def _gone_on(r, now):
+        """A repeating reminder, moved to its next time that's ahead."""
+        when = datetime.fromisoformat(r["when"])
+        while when <= now:
+            when = next_time(r["every"], when)
+        return dict(r, when=when.isoformat(timespec="seconds"))
+
+    def _reminder_text(self, r, now):
+        when = datetime.fromisoformat(r["when"])
+        while r.get("every"):  # several were missed: it's said once, as the last of them
+            later = next_time(r["every"], when)
+            if later > now:
+                break
+            when = later
+        if (timedelta(seconds=self.clock() - r["at"]) if "at" in r else now - when) <= LATE:
+            return f"Reminder: {r['text']}"
+        return f"Reminder, missed {say_time(when, now)}: {r['text']}"
 
     def stop(self):
         self._stop.set()
@@ -303,6 +535,12 @@ class Skill:
 
     # ---- commands ----
     def claim(self, text):
+        m = SNOOZE_IT.match(text)
+        if m:
+            return 2, lambda: self.snooze_from_words(m.group(1) or m.group(2) or "")
+        m = REMIND_AFTER.match(text)
+        if m and (parse_every("remind me " + m.group(1)) or parse_when("remind me " + m.group(1), self.now())[0]):
+            text = f"remind me {m.group(1)} {m.group(2)}"
         if TIMER_LEFT.search(text):
             return 2, self.time_left
         m = TIMER_CANCEL.match(text)
@@ -318,8 +556,15 @@ class Skill:
         m = REMIND_DROP.match(text)
         if m:
             return 2, lambda: self.drop_reminder(m.group(1))
+        for pattern, which in ((REMIND_STOP, "all"), (REMIND_SKIP, "once")):
+            m = pattern.match(text)
+            if m and self._find_reminders(m.group(1)):
+                return 2, lambda: self.drop_reminder(m.group(1), which)
         if REMIND_DROP_ONE.match(text):
             return 2, self.drop_only_reminder
+        m = REMIND_NAMED.match(text)
+        if m and self._find_reminders(m.group(1)):
+            return 2, lambda: self.drop_reminder(m.group(1), "once" if text.startswith("skip") else "")
         if REMIND_ADD.match(text):
             return 2, lambda: self.remind_from_words(text)
         if TODO_CLEAR.match(text):
@@ -366,14 +611,17 @@ class Skill:
         secs = max(1, min(int(secs), 7 * 24 * 3600))
         label = " ".join(str(label or "").split())[:40]
         with self.lock:
-            timers = self._get("timers")
-            timers.append({"id": self._new_id(), "label": label, "secs": secs,
-                           "ends": (self.now() + timedelta(seconds=secs)).isoformat(timespec="seconds")})
-            self._put("timers", sorted(timers, key=lambda x: x["ends"]))
+            self._add_timer(secs, label)
         return f"{upper_first(label + ' timer') if label else 'Timer'} set for {describe_duration(secs)}."
 
+    def _add_timer(self, secs, label, end=None):
+        end = end or self.clock() + secs
+        timers = self._get("timers") + [{"id": self._new_id(), "label": label, "secs": secs, "end": end,
+                                         "ends": self.local(end).isoformat(timespec="seconds")}]  # (for Calendar 1.0)
+        self._put("timers", sorted(timers, key=self._end))
+
     def _left(self, x):
-        return describe_duration(max(0, int((datetime.fromisoformat(x["ends"]) - self.now()).total_seconds())))
+        return describe_duration(max(0, round(self._end(x) - self.clock())))
 
     def time_left(self):
         timers = self._get("timers")
@@ -415,27 +663,84 @@ class Skill:
     # ---- reminders ----
     def _what(self, rest, typed=""):
         what = re.sub(r"^.*?\bremind me\b\s*", "", rest)
-        what = re.sub(r"^(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
+        what = re.sub(r"^(?:again\s+)?(?:to|that|about|of)\s+", "", what).strip() or "your reminder"
         i = typed.lower().find(what)
         what = typed[i:i + len(what)] if i >= 0 else self._said(what)  # with your capitals
         return re.sub(r"\bmy\b", "your", what, flags=re.I)
 
     def remind_from_words(self, text):
-        text = REMIND_WORDS.sub("remind me", text)  # "set a reminder for 5 pm to …"
-        when, rest = parse_when(text, self.now())
-        what = self._what(rest)
-        if when is None:
-            def answer(reply):
-                w, _ = parse_when("remind me " + reply, self.now())
-                return self.add_reminder(w, what) if w else "I couldn't tell when, so I didn't set it."
-            return self.m.ask("When should I remind you?", answer)
-        return self.add_reminder(when, what)
+        m = REMIND_WORDS.match(text)
+        often = (m.group(1) or "") if m else ""
+        ask_often = often in ("repeating", "recurring")
+        text = REMIND_WORDS.sub("remind me" + (f" {often}" if often and not ask_often else ""), text)  # "set a reminder for 5 pm to …"
+        got = self._plan(text)
+        if isinstance(got, str):
+            return got
+        if got is None or (ask_often and not got["every"]):
+            what = self._what(parse_when(text, self.now())[1])
 
-    def add_reminder(self, when, what):
+            def answer(reply):
+                again = self._plan("remind me " + reply)
+                if isinstance(again, str):
+                    return again
+                if ask_often and not (again and again["every"]):
+                    return "I couldn't tell how often, so I didn't set it."
+                return self._set(again, what) if again else "I couldn't tell when, so I didn't set it."
+            return self.m.ask("How often, and at what time?" if ask_often else "When should I remind you?", answer)
+        return self._set(got, self._what(got["rest"]))
+
+    def _plan(self, text, start=None):
+        """When "remind me ..." means: {"when", "every", "at", "rest"}, None when it doesn't say, or what's wrong with it."""
+        now = self.now()
+        rep = parse_every(text)
+        if rep is None:
+            soon = parse_in(text)
+            if soon:
+                at = self.clock() + soon[0]
+                return {"when": self.local(at), "every": None, "at": at, "rest": soon[1]}
+            when, rest = parse_when(text, now)
+            return {"when": when, "every": None, "at": None, "rest": rest} if when else None
+        rule, rest, part = rep
+        if rule is None:
+            return CANT_REPEAT
+        m = START.search(rest)
+        if m:
+            rest = tidy(rest[:m.start()] + " " + rest[m.end():])
+            ahead = {"today": 0, "tomorrow": 1}.get(m.group(1))
+            ahead = (DAYS.index(m.group(1)) - now.weekday()) % 7 if ahead is None else ahead
+            start = now.date() + timedelta(days=ahead)
+        m = re.search(r"\bin the (morning|afternoon|evening)\b", rest)
+        if m and not part:
+            part, rest = m.group(1), tidy(rest[:m.start()] + " " + rest[m.end():])
+        clock = parse_clock(rest)
+        if clock:
+            h, mi, sure, phrase = clock
+            rest = tidy(rest.replace(phrase, " ", 1))
+            if not sure and part in ("afternoon", "evening", "night") and h <= 12:
+                h = (0 if part == "night" else 12) if h == 12 else h + 12
+            elif not sure and not part and 1 <= h <= 5:
+                h += 12  # "every friday at 3" is the afternoon
+        else:
+            h, mi = PARTS.get(part, 9), 0
+        if rest.startswith("remind me and "):
+            return "I can only take one time for a reminder. Say it once for each time."
+        when = first_time(rule, start or now.date(), h, mi, now)
+        return {"when": when, "every": rule, "at": None, "rest": rest}
+
+    def _set(self, plan, what):
+        return self.add_reminder(plan["when"], what, plan["every"], plan["at"])
+
+    def add_reminder(self, when, what, every=None, at=None, **more):
+        r = {"id": 0, "when": when.isoformat(timespec="seconds"), "text": what.strip()[:200], **more}
+        if every:
+            r["every"] = every
+        if at is not None:
+            r["at"] = at  # "in 20 minutes" is real time
         with self.lock:
-            items = self._get("reminders")
-            items.append({"id": self._new_id(), "when": when.isoformat(timespec="seconds"), "text": what.strip()[:200]})
-            self._put("reminders", sorted(items, key=lambda r: r["when"]))
+            r["id"] = self._new_id()
+            self._put("reminders", self._sorted(self._get("reminders") + [r]))
+        if every:
+            return f"Okay, I'll remind you {say_every(every)} at {when:%H:%M}, starting {say_day(when, self.now())}."
         return f"Okay, I'll remind you {say_time(when, self.now())}."
 
     def list_reminders(self):
@@ -443,8 +748,9 @@ class Skill:
         if not items:
             return "You have no reminders."
         now = self.now()
-        return "Your reminders: " + "; ".join(f"{r['text']} {say_time(datetime.fromisoformat(r['when']), now)}"
-                                              for r in items[:6]) + "."
+        return "Your reminders: " + "; ".join(
+            f"{r['text']} " + (f"{say_every(r['every'])} at {r['when'][11:16]}" if r.get("every")
+                               else say_time(datetime.fromisoformat(r["when"]), now)) for r in items[:6]) + "."
 
     def clear_reminders(self):
         with self.lock:
@@ -457,20 +763,183 @@ class Skill:
             items = self._get("reminders")
             if not items:
                 return "You have no reminders."
-            if len(items) > 1:
+            if len({r["text"] for r in items}) > 1:
                 return f"Which one? Say for example: cancel the reminder to {items[0]['text']}."
-            self._put("reminders", [])
-        return f"Cancelled the reminder to {items[0]['text']}."
+        return self._drop(items, "")
 
-    def drop_reminder(self, words):
-        words = re.sub(r"\bmy\b", "your", words.strip())
+    def _find_reminders(self, words):
+        """The reminders these words mean: the first that fits, and its other times (a snoozed one, a repeat)."""
+        words = re.sub(r"\bmy\b", "your", tidy(words.lower()))
+        keys = set(re.findall(r"[a-z0-9']+", words)) - STOP_WORDS
+        items = self._get("reminders")
+        for test in (lambda x: words in x or x in words, lambda x: keys and keys <= set(re.findall(r"[a-z0-9']+", x))):
+            hit = next((r for r in items if test(r["text"].lower())), None)
+            if hit:
+                return [r for r in items if r["text"] == hit["text"]]
+        return []
+
+    def drop_reminder(self, words, which=""):
+        hits = self._find_reminders(words)
+        if not which:  # "... this time", "... every time"
+            for name, p in (("once", JUST_ONCE), ("all", ALL_OF_IT)):
+                m = re.search(p.pattern + "$", words.strip())
+                if m and (not hits or words.strip() not in hits[0]["text"].lower()):
+                    short = words.strip()[:m.start()].strip()
+                    hits, which = self._find_reminders(short) if short else hits, name
+                    break
+        if not hits:
+            return "I couldn't find that reminder."
+        return self._drop(hits, which)
+
+    def _drop(self, hits, which):
+        """Cancel these (one reminder, with its snoozed time and its repeats): once, all, or ask."""
+        series = [r for r in hits if r.get("every")]
+        if not series:
+            with self.lock:
+                gone = {r["id"] for r in hits[:1]}
+                self._put("reminders", [r for r in self._get("reminders") if r["id"] not in gone])
+            return f"Cancelled the reminder to {hits[0]['text']}."
+        if which:
+            return self._drop_some(hits, which)
+        one = hits[0]
+        question = f"Just the next time, {say_time(datetime.fromisoformat(one['when']), self.now())}, or every time?"
+        return self.m.ask(question, self._dropped_by_answer(hits))
+
+    def _dropped_by_answer(self, hits):
+        def answer(reply):
+            which = "once" if JUST_ONCE.search(reply) else "all" if ALL_OF_IT.search(reply) else ""
+            if re.search(r"\b(?:neither|none|keep|not|don't|dont)\b", reply) or not which and re.search(r"\bno\b", reply):
+                return "Okay, I kept it."
+            return self._drop_some(hits, which) if which else "I didn't catch which, so I kept it."
+        return answer
+
+    def _drop_some(self, hits, which):
+        ids, now = {r["id"] for r in hits}, self.now()
         with self.lock:
             items = self._get("reminders")
-            hit = next((r for r in items if words in r["text"].lower() or r["text"].lower() in words), None)
-            if not hit:
-                return "I couldn't find that reminder."
-            self._put("reminders", [r for r in items if r["id"] != hit["id"]])
-        return f"Cancelled the reminder to {hit['text']}."
+            hits = [r for r in items if r["id"] in ids]
+            if not hits:
+                return "That one's gone already."
+            if which == "all":
+                self._put("reminders", [r for r in items if r["id"] not in ids])
+                return f"Okay, I won't remind you to {hits[0]['text']} any more."
+            one = hits[0]  # the soonest
+            kept = [r for r in items if r["id"] != one["id"]]
+            if one.get("every"):
+                when = datetime.fromisoformat(one["when"])
+                skipped, one = f"Okay, not {say_day(when, now)}.", dict(one, when=next_time(one["every"], when).isoformat(timespec="seconds"))
+                kept.append(one)
+            else:
+                skipped = "Okay, not this time."
+            self._put("reminders", self._sorted(kept))
+        series = next((r for r in [one] + hits if r.get("every")), None)
+        return skipped + (f" The next one is {say_time(datetime.fromisoformat(series['when']), now)}." if series else "")
+
+    # ---- what rang, and snooze ----
+    def _rang(self):
+        t = self.clock()
+        return [x for x in self._get("rang") if abs(t - x["rang"]) < RANG_TIME]
+
+    @staticmethod
+    def _what_rang(x):
+        return f"{x['label']} timer".strip() if x["kind"] == "timer" else x["text"]
+
+    def snooze_from_words(self, words):
+        rang = self._rang()
+        if not rang:
+            return "Nothing has rung in the last few minutes."
+        words = re.sub(r"^ ?(?=(?:at|on|next|tomorrow)\b)", "until ", normalize(words))
+        secs, until = SNOOZE, None
+        m = re.search(r"\b(?:until|till) (.+)$", words)
+        if m:
+            words, when = words[:m.start()], m.group(1)
+            when = "at " + when if re.match(r"\d", when) or when.split()[0] in ONES else when
+            until = parse_when("remind me " + when, self.now())[0]
+            if until is None:
+                return "I didn't catch how long. Say for example: snooze 20 minutes."
+        else:
+            m = re.search(rf"(?:\bfor |\bin )?((?:(?!for\b|in\b)[\w-]+ )*?){UNIT}\b.*$", words)
+            said = parse_duration(m.group(0)) if m else 0
+            if m:
+                words = words[:m.start()]
+                secs = said or SNOOZE
+        keys = set(re.findall(r"[a-z0-9']+", words)) - STOP_WORDS - {"for", "in", "please", "again", "me", "timer", "reminder", "alarm", "to"}
+        if keys & {"all", "everything", "both"}:
+            pick = rang
+        elif keys:
+            pick = [x for x in rang if keys <= set(re.findall(r"[a-z0-9']+", self._what_rang(x).lower()))][-1:] or rang[-1:]
+        else:
+            pick = rang[-1:]
+        return self.snooze(pick, max(60, min(secs, 24 * 3600)), until)
+
+    def snooze(self, pick, secs=SNOOZE, until=None):
+        now, reply = self.now(), ""
+        with self.lock:
+            here = [x["id"] for x in self._get("rang")]
+            pick = [x for x in pick if x["id"] in here]
+            if not pick:
+                return "That one's gone already."
+            self._put("rang", [x for x in self._get("rang") if x["id"] not in [p["id"] for p in pick]])
+            for x in pick:
+                end = self.clock() + secs
+                if x["kind"] == "timer":
+                    left = max(1, round((until - now).total_seconds())) if until else secs
+                    self._add_timer(left, x.get("label", ""))
+                elif until:
+                    self.add_reminder(until, x["text"], snoozed=True)
+                else:
+                    self.add_reminder(self.local(end), x["text"], at=end, snoozed=True, secs=secs)
+                how = say_time(until, now) if until else f"in {describe_duration(secs)}"
+                reply = f"Okay, your {self._name(x)}timer rings again {how}." if x["kind"] == "timer" else f"Okay, I'll remind you again {how}."
+        return reply if len(pick) == 1 else f"Okay, {len(pick)} of them again {how}."
+
+    # ---- the strip on the Home page (Mirage 3.13 and newer) ----
+    def home(self):
+        """What just rang, up to three timers (and snoozed reminders), and the next reminder."""
+        with self.lock:
+            now, items = self.now(), []
+            for x in self._rang():
+                title = upper_first(self._what_rang(x)) + (" is done" if x["kind"] == "timer" else "")
+                items.append({"key": f"g{x['id']}", "icon": "bell", "title": title, "rang": True,
+                              "sub": upper_first(say_every(x["every"])) if x.get("every") else "Just now",
+                              "buttons": [{"action": "home_snooze", "label": f"Snooze {SNOOZE // 60} min", "style": "primary"},
+                                          {"action": "home_done", "label": "Done"}]})
+            runs = [(self._end(x), {"key": f"t{x['id']}", "title": upper_first(f"{x.get('label', '')} timer".strip()),
+                                    "ends": self._end(x), "secs": x["secs"], "cancel": "home_cancel"}) for x in self._get("timers")]
+            reminders = self._get("reminders")
+            runs += [(r["at"], {"key": f"r{r['id']}", "title": upper_first(r["text"]), "sub": "Snoozed", "ends": r["at"],
+                                "secs": r["secs"], "cancel": "home_cancel"}) for r in reminders if "at" in r and r.get("secs")]
+            runs.sort(key=lambda x: x[0])
+            items += [x for _, x in runs[:3]]
+            r = next((r for r in reminders if not ("at" in r and r.get("secs"))), None)
+            if r:
+                sub = short_time(datetime.fromisoformat(r["when"]), now)
+                row = {"key": f"r{r['id']}", "icon": "repeat" if r.get("every") else "bell", "title": upper_first(r["text"]),
+                       "sub": f"{sub}, {say_every(r['every'])}" if r.get("every") else sub}
+                if r.get("every"):
+                    row["ask"] = {"title": f"Cancel “{upper_first(r['text'])}”?", "choices": [
+                        {"action": "home_skip", "label": "Just this time"},
+                        {"action": "home_cancel", "label": "Every time", "style": "danger"}]}
+                else:
+                    row["cancel"] = "home_cancel"
+                items.append(row)
+            more = len(runs) - 3
+        return {"items": items} | ({"more": {"label": f"{more} more timer{'s' if more > 1 else ''}", "page": "reminders"}} if more > 0 else {})
+
+    def _home_action(self, name, key):
+        key = str(key or "")
+        with self.lock:
+            rang = [x for x in self._rang() if f"g{x['id']}" == key]
+            if name == "home_snooze":
+                return self.snooze(rang)
+            if name == "home_done":
+                self._put("rang", [x for x in self._get("rang") if x not in rang])
+            if name == "home_cancel":
+                for kind, prefix in (("timers", "t"), ("reminders", "r")):
+                    self._put(kind, [x for x in self._get(kind) if f"{prefix}{x['id']}" != key])
+            if name == "home_skip":
+                return self._drop_some([r for r in self._get("reminders") if f"r{r['id']}" == key], "once")
+        return None
 
     # ---- the to-do list ----
     def _find_todo(self, words):
@@ -531,12 +1000,15 @@ class Skill:
                     "items": [{"key": t, "title": t} for t in self._get("todos")],
                     "add": {"action": "add_todo", "label": "Add", "fields": [{"key": "text", "label": "To-do", "placeholder": "Buy milk"}]},
                     "remove_action": "remove_todo"}
-        rows = [(x["ends"], {"key": f"t{x['id']}", "title": upper_first(f"{x['label']} timer" if x.get("label") else "Timer"),
-                             "sub": "Ends " + say_time(datetime.fromisoformat(x["ends"]), now)}) for x in self._get("timers")]
-        rows += [(r["when"], {"key": f"r{r['id']}", "title": r["text"][:1].upper() + r["text"][1:],
-                              "sub": upper_first(say_time(datetime.fromisoformat(r["when"]), now))}) for r in self._get("reminders")]
+        rows = [(self.local(self._end(x)).isoformat(), {
+            "key": f"t{x['id']}", "title": upper_first(f"{x['label']} timer" if x.get("label") else "Timer"),
+            "sub": "Ends " + say_time(self.local(self._end(x)), now)}) for x in self._get("timers")]
+        rows += [(r["when"], {"key": f"r{r['id']}", "title": upper_first(r["text"]),
+                              "sub": upper_first(say_time(datetime.fromisoformat(r["when"]), now))
+                              + (f", {say_every(r['every'])}" if r.get("every") else ", snoozed" if r.get("snoozed") else "")})
+                 for r in self._get("reminders")]
         return {"title": "Reminders and timers",
-                "intro": "Say “mirage, remind me friday at 3 to call mom” or “set a pasta timer for 10 minutes”.",
+                "intro": "Say “mirage, remind me every monday at 8 to take out the bins” or “set a pasta timer for 10 minutes”.",
                 "items": [row for _, row in sorted(rows, key=lambda r: r[0])],
                 "add": {"action": "add_reminder", "label": "Add reminder",
                         "fields": [{"key": "text", "label": "When and what", "placeholder": "friday at 3 to call mom"}]},
@@ -544,6 +1016,8 @@ class Skill:
 
     def action(self, name, payload):
         payload = payload if isinstance(payload, dict) else {}
+        if name.startswith("home_"):
+            return self._home_action(name, payload.get("key"))
         if name == "add_todo":
             if str(payload.get("text", "")).strip():
                 self.add_todo(payload["text"])
@@ -554,10 +1028,12 @@ class Skill:
             return self.page("todos")
         if name == "add_reminder":
             text = str(payload.get("text", "")).strip()
-            when, rest = parse_when("remind me " + text, self.now())
-            if when is None:
-                return "Add a time, like “in 20 minutes to stretch” or “friday at 3 to call mom”."
-            self.add_reminder(when, self._what(rest, " ".join(text.split())))
+            got = self._plan("remind me " + text)
+            if isinstance(got, str):
+                return got
+            if got is None:
+                return "Add a time, like “in 20 minutes to stretch” or “every monday at 8 to take out the bins”."
+            self._set(got, self._what(got["rest"], " ".join(text.split())))
             return self.page("reminders")
         if name == "remove_reminder":
             key = str(payload.get("key", ""))
@@ -572,8 +1048,9 @@ class Skill:
         return [("set_timer", "Start a countdown timer. seconds: how long. label: a name like 'pasta', or ''.",
                  {"seconds": str, "label": str}),
                 ("cancel_timer", "Cancel a running timer by its label, or '' for the only one.", {"label": str}),
-                ("set_reminder", "Set a reminder. when: local time as YYYY-MM-DDTHH:MM, or words like 'friday at 3'.",
-                 {"when": str, "text": str}),
+                ("set_reminder", "Set a reminder. when: local time as YYYY-MM-DDTHH:MM, or words like 'friday at 3'. "
+                 "every: how it repeats, like 'every monday', 'every weekday', 'every 3 days', 'every month on the 15th', or '' "
+                 "for once.", {"when": str, "text": str, "every": str}),
                 ("list_reminders", "List upcoming reminders and running timers.", {}),
                 ("add_todo", "Add an item to the user's to-do list.", {"item": str}),
                 ("list_todos", "List the user's to-do items.", {}),
@@ -591,13 +1068,23 @@ class Skill:
             return self.cancel_timer(str(args.get("label", "")))
         if name == "set_reminder":
             raw, text = str(args.get("when", "")).strip(), str(args.get("text", "")).strip() or "your reminder"
+            every = str(args.get("every") or "").strip().lower()
+            every = "" if every in ("none", "once", "no", "never", "null") else every
             try:
-                when = datetime.fromisoformat(raw)
+                when = datetime.fromisoformat(raw).replace(tzinfo=None)
             except ValueError:
-                when, _ = parse_when("remind me " + raw, self.now())
-            if when is None:
+                when = None
+            if when and not every:
+                return self.add_reminder(when, text)
+            if when:
+                got = self._plan(f"remind me {every} at {when:%H:%M} {'am' if when.hour < 12 else 'pm'}", when.date())
+            else:
+                got = self._plan(f"remind me {every} {raw}")
+            if every and isinstance(got, dict) and not got["every"]:
+                got = CANT_REPEAT
+            if got is None:
                 return f"I couldn't tell when {raw!r} is. Use YYYY-MM-DDTHH:MM or words like 'friday at 3'."
-            return self.add_reminder(when.replace(tzinfo=None), text)
+            return got if isinstance(got, str) else self._set(got, text)
         if name == "list_reminders":
             return self.list_reminders() + ("" if not self._get("timers") else " " + self.time_left())
         if name == "add_todo":

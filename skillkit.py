@@ -12,6 +12,8 @@ A skill is a folder with skill.json (what it is) and skill.py, which defines:
         def run_tool(self, name, args): ...        # optional: -> text for the brain
         def page(self, name): ...                  # optional: a page of the Skills screen, as data (see ui)
         def action(self, name, payload): ...       # optional: a button or edit on that page -> text or a new page
+        def home(self): ...                        # optional: what it shows under the orb on Home, as data (see home_items);
+                                                   #    its buttons come back to action(name, {"key": the item's})
         def settings_changed(self, key): ...       # optional: one of its settings was changed in the app
         def stop(self): ...                        # optional: called before the skill is unloaded
 
@@ -22,12 +24,13 @@ suggest_for (patterns of commands it would do, for suggestions), imports ({its s
 IMPORTABLE}, copied once), settings (simple settings the app shows) and pages.
 
 The helpers a skill gets (Helpers): say, say_private, alarm, ask, confirm, said, start, open_link, media, is_open, press_in, work_in
-(a session in its own app's window), pc (only with "pc": true in skill.json), choose, log, settings, data_dir.
+(a session in its own app's window), pc (only with "pc": true in skill.json), choose, log, home_changed, settings, data_dir.
 """
 
 import contextlib
 import importlib.util
 import json
+import math
 import re
 import time
 import unicodedata
@@ -50,6 +53,7 @@ IMPORTABLE = {"spotify_playlists", "weather_city", "todos", "reminders"}
 PC_ACTIONS = {"find", "window", "side_by_side", "list", "desktop", "type", "screenshot", "lock", "close", "look"}
 WINDOW_HOWS = {"switch", "minimize", "maximize", "restore", "close", "left", "right", "other screen"}
 FILE_KINDS = (".lnk", ".url", ".exe", ".appref-ms")
+ACTION_NAME = re.compile(r"[a-z_]{1,40}")  # what a button on the Home page calls
 QUESTION_TIME = 60  # seconds an unanswered question from a skill stays open
 
 
@@ -67,6 +71,58 @@ def launch_target_ok(target) -> bool:
         return False
     p = Path(t)
     return p.suffix.lower() in FILE_KINDS and p.is_file()
+
+
+def _line(value, most) -> str:
+    return " ".join(value.split())[:most] if isinstance(value, str) else ""
+
+
+def _short(value, most) -> str:
+    s = _line(value, most + 1)
+    return s if len(s) <= most else s[:most - 1].rstrip() + "…"
+
+
+def _buttons(rows) -> list:
+    out = []
+    for b in rows if isinstance(rows, list) else []:
+        name, label = (_line(b.get("action"), 60), _line(b.get("label"), 30)) if isinstance(b, dict) else ("", "")
+        if label and ACTION_NAME.fullmatch(name):
+            style = b.get("style")
+            out.append({"action": name, "label": label} | ({"style": style} if style in ("primary", "danger") else {}))
+    return out[:3]
+
+
+def home_items(got) -> list:
+    """What a skill's home() offers for the Home page, with only what the page knows:
+    {"items": [{"key", "title", "sub", "icon" (a line icon's name), "rang" (it wants you now),
+                "ends" and "secs" (it counts down to this time, of this many seconds),
+                "cancel" (the action of its x, pressed twice) or "ask" ({"title", "choices": buttons}: the x asks which),
+                "buttons": [{"action", "label", "style": "primary" or "danger"}]}],
+     "more": {"label", "page": one of the skill's pages}}"""
+    out = []
+    rows = got.get("items") if isinstance(got, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not _line(row.get("key"), 80) or not _line(row.get("title"), 120):
+            continue
+        item = {"key": _line(row["key"], 80), "title": _short(row["title"], 120)}
+        if _line(row.get("sub"), 120):
+            item["sub"] = _short(row["sub"], 120)
+        if re.fullmatch(r"[a-z]{1,20}", _line(row.get("icon"), 30)):
+            item["icon"] = _line(row["icon"], 30)
+        if row.get("rang"):
+            item["rang"] = True
+        ends, secs = row.get("ends"), row.get("secs")
+        if all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n > 0 for n in (ends, secs)):
+            item.update(ends=ends, secs=secs)
+        if ACTION_NAME.fullmatch(_line(row.get("cancel"), 60)):
+            item["cancel"] = _line(row["cancel"], 60)
+        if _buttons(row.get("buttons")):
+            item["buttons"] = _buttons(row["buttons"])
+        ask = row.get("ask")
+        if isinstance(ask, dict) and _line(ask.get("title"), 160) and _buttons(ask.get("choices")):
+            item["ask"] = {"title": _short(ask["title"], 160), "choices": _buttons(ask["choices"])}
+        out.append(item)
+    return out[:8]
 
 
 class Settings:
@@ -242,6 +298,10 @@ class Helpers:
             raise ValueError(f"Mirage won't press {keys!r} in {app!r}.")
         return bool(self._s.env.press_in(app, keys))
 
+    def home_changed(self):
+        """What home() offers is different now: the Home page gets it anew."""
+        self._s.tell_home()
+
     def log(self, msg):
         self._s.env.log(f"[{self.id}] {msg}")
 
@@ -272,6 +332,7 @@ class SkillSet:
         self._owners_path = Path(store.folder) / "owners.json"
         self._said = ""       # the command as you said it
         self._settings = {}   # id -> its Settings, the same ones through reloads
+        self._home_broken = set()  # skills whose home() failed: said once, in the log
 
     @property
     def loaded(self) -> dict:
@@ -316,11 +377,13 @@ class SkillSet:
         asked = self._pending
         if asked and asked[0] and asked[0] not in new.skills:
             asked = None  # the skill that asked is gone
-        self._now, self._pending = new, asked
+        self._now, self._pending, self._home_broken = new, asked, set()
+        self.tell_home()
 
     def unload(self):
         old, self._now, self._pending = self._now, _Loaded(), None
         self._stop(old)
+        self.tell_home()
 
     def _stop(self, now):
         for sid, (_, sk) in list(now.skills.items()):
@@ -498,6 +561,42 @@ class SkillSet:
                 except re.error:
                     continue
         return found
+
+    # ---- the Home screen ----
+    def tell_home(self):
+        if hasattr(self.env, "home_changed"):
+            self.env.home_changed()
+
+    def home(self) -> list:
+        """What the skills show under the orb: [{"skill": id, "items": [...], "more": {...}}] (see home_items)."""
+        now, out = self._now, []
+        for sid, m, sk in self._active(now):
+            if not hasattr(sk, "home"):
+                continue
+            try:
+                got = sk.home()
+                entry = {"skill": sid, "items": home_items(got)}
+                more = got.get("more") if isinstance(got, dict) else None
+                if isinstance(more, dict) and _line(more.get("label"), 40) and more.get("page") in [p.get("id") for p in m.get("pages", [])]:
+                    entry["more"] = {"label": _line(more["label"], 40), "page": more["page"]}
+            except Exception as e:
+                if sid not in self._home_broken:
+                    self._home_broken.add(sid)
+                    self.env.log(f"Skill {sid} has nothing for Home: {type(e).__name__}: {e}")
+                continue
+            if entry["items"]:
+                out.append(entry)
+        return out
+
+    def home_action(self, sid, name, key) -> str:
+        """A button on the Home page: only one the skill offers there right now. -> what to show about it, or ""."""
+        here = next((x["items"] for x in self.home() if x["skill"] == sid), [])
+        row = next((i for i in here if i["key"] == key), {})
+        offered = {row.get("cancel")} | {b["action"] for b in row.get("buttons", []) + row.get("ask", {}).get("choices", [])}
+        if not name or name not in offered:
+            return ""
+        r = self.action(sid, name, {"key": key})
+        return r if isinstance(r, str) else ""
 
     # ---- the Skills screen ----
     def info(self) -> list:
