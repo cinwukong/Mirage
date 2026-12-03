@@ -86,7 +86,7 @@ def parse_clock(t):
 
 def parse_when(text, now=None):
     """'in 20 minutes', 'at 5 pm', 'tomorrow at nine thirty' -> (datetime or None, text_without_time)."""
-    from mirage import parse_duration  # reuse the timer parser
+    from actions import parse_duration  # reuse the timer parser
     now = now or datetime.now()
     t = _normalize_time_text(text)
     m = re.search(r"\bin ((?:[\w-]+ ){1,5}?(?:hours?|minutes?|mins?|seconds?|secs?))\b"
