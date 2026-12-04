@@ -1,0 +1,14 @@
+{
+  "id": "screen",
+  "name": "Screen control",
+  "version": "1.0.1",
+  "min_mirage": "3.4.0",
+  "summary": "Sees your screen and uses your mouse and keyboard: windows, typing, screenshots, locking. A faint purple glow shows while it looks or acts.",
+  "try": "snap Chrome to the left",
+  "icon": "screen",
+  "pc": true,
+  "phrases": ["switch to <app>", "snap <app> left", "type <text>", "take a screenshot", "lock the computer",
+              "close this window", "what's on my screen"],
+  "suggest_for": ["^(?:switch to|snap|minimi[sz]e|maximi[sz]e|type|lock the|close this|take a screen ?shot)\\b",
+                  "\\bwhat'?s on (?:my|the) screen\\b", "\\bside by side\\b"]
+}

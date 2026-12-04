@@ -1,0 +1,17 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.1.0",
+  "min_mirage": "3.6.0",
+  "summary": "The weather now, on any day up to two weeks ahead, or at an hour, for your city or any city you name. Free, from Open-Meteo, no account needed.",
+  "try": "what's the weather",
+  "icon": "cloud",
+  "always_tools": true,
+  "phrases": ["what's the weather", "will it rain tomorrow", "will it rain at <time>", "weather on <day>", "weather this weekend", "how cold is it", "weather in <city>"],
+  "suggest_for": ["\\b(?:weather|temperature|forecast)\\b", "\\b(?:will|is) it (?:going to )?(?:rain|snow)\\b", "\\bhow (?:hot|cold|warm) is it\\b"],
+  "imports": {"city": "weather_city"},
+  "settings": [
+    {"key": "city", "type": "text", "label": "Your city", "help": "Like Stockholm. The weather is for here unless you name another city."},
+    {"key": "units", "type": "choice", "label": "Degrees", "options": [["celsius", "Celsius"], ["fahrenheit", "Fahrenheit"]], "default": "celsius"}
+  ]
+}

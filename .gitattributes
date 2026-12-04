@@ -1,0 +1,2 @@
+# Skills are downloaded byte for byte and checked against skills/index.json: never change their line endings
+skills/** -text

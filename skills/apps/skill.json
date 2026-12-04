@@ -1,0 +1,17 @@
+{
+  "id": "apps",
+  "name": "App opening",
+  "version": "1.1.0",
+  "min_mirage": "3.2.0",
+  "summary": "Opens any app or game by name, even half-said, like “open uhh discord”.",
+  "try": "open Discord",
+  "icon": "apps",
+  "phrases": ["open <app>", "launch <app>", "start <app>", "play <game>"],
+  "suggest_for": ["^(?:open|launch|fire up|boot up) (?!.*\\b(?:website|site|tab|page|window|timer)\\b).+"],
+  "always_tools": true,
+  "pages": [{"id": "apps", "title": "Apps and nicknames"}],
+  "settings": [
+    {"key": "games_by_play", "type": "toggle", "label": "Open games when I say “play …”", "default": true,
+     "help": "“Play Minecraft” opens the game instead of searching for it."}
+  ]
+}

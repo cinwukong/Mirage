@@ -1,0 +1,361 @@
+{
+  "v": 1,
+  "skills": [
+    {
+      "id": "apps",
+      "name": "App opening",
+      "version": "1.1.0",
+      "min_mirage": "3.2.0",
+      "summary": "Opens any app or game by name, even half-said, like “open uhh discord”.",
+      "try": "open Discord",
+      "icon": "apps",
+      "phrases": [
+        "open <app>",
+        "launch <app>",
+        "start <app>",
+        "play <game>"
+      ],
+      "suggest_for": [
+        "^(?:open|launch|fire up|boot up) (?!.*\\b(?:website|site|tab|page|window|timer)\\b).+"
+      ],
+      "always_tools": true,
+      "pages": [
+        {
+          "id": "apps",
+          "title": "Apps and nicknames"
+        }
+      ],
+      "settings": [
+        {
+          "key": "games_by_play",
+          "type": "toggle",
+          "label": "Open games when I say “play …”",
+          "default": true,
+          "help": "“Play Minecraft” opens the game instead of searching for it."
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "5f74e31c8163cef77d15cd504b88a5413a37622ce5ec4b39d45872b7288d71b9",
+          "size": 708
+        },
+        {
+          "path": "skill.py",
+          "sha256": "3c90e1e477fbf0b34e9fc1a8fd9455b36206cac0a524159637ed86338435ae0a",
+          "size": 21534
+        }
+      ]
+    },
+    {
+      "id": "browser",
+      "name": "Browser",
+      "version": "1.1.1",
+      "min_mirage": "3.10.0",
+      "summary": "Searches the web, opens sites, plays YouTube, works your tabs, and pauses or skips what plays in the browser.",
+      "try": "search for cheap headphones",
+      "icon": "globe",
+      "names": [
+        "browser",
+        "youtube",
+        "google",
+        "chrome",
+        "brave",
+        "edge",
+        "firefox"
+      ],
+      "apps": [
+        "brave.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "opera.exe",
+        "vivaldi.exe"
+      ],
+      "always_tools": true,
+      "phrases": [
+        "search for <words>",
+        "open <site.com>",
+        "play <video> on youtube",
+        "new tab",
+        "go back",
+        "pause"
+      ],
+      "suggest_for": [
+        "^(?:search|google|look up)\\b",
+        "\\byoutube\\b",
+        "^(?:new|next|previous) tab$",
+        "\\.(?:com|org|net|se|io)\\b"
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "d0784220f718696aa90ab76be8b98a36b6854ae45158755258ff36600766182f",
+          "size": 724
+        },
+        {
+          "path": "skill.py",
+          "sha256": "642f776a353bf5178cf762b75dbaa12c2125dc709825367c27532713366e76de",
+          "size": 9395
+        }
+      ]
+    },
+    {
+      "id": "calendar",
+      "name": "Calendar",
+      "version": "1.1.0",
+      "min_mirage": "3.7.0",
+      "summary": "Timers (named, listed, cancelled, kept through a restart), reminders once or again and again (“every monday at 8”), snooze, and your to-do list.",
+      "try": "remind me every monday at 8 to take out the bins",
+      "icon": "calendar",
+      "always_tools": true,
+      "phrases": [
+        "set a timer for <time>",
+        "how much time is left",
+        "cancel the timer",
+        "remind me <when> to <what>",
+        "remind me every <day> at <time> to <what>",
+        "snooze",
+        "snooze <time>",
+        "what are my reminders",
+        "add <item> to my to-do list",
+        "what's on my to-do list",
+        "check off <item>"
+      ],
+      "suggest_for": [
+        "\\btimers?\\b",
+        "^(?:please )?remind me\\b",
+        "^snooze\\b",
+        "\\breminders?\\b",
+        "\\bto ?-?do\\b"
+      ],
+      "owns": "your to-dos, reminders and timers",
+      "imports": {
+        "old_todos": "todos",
+        "old_reminders": "reminders"
+      },
+      "pages": [
+        {
+          "id": "reminders",
+          "title": "Reminders and timers"
+        },
+        {
+          "id": "todos",
+          "title": "To-do list"
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "502f79044758f060f7a702517b491eff8871698e30d62a261e466195a2414586",
+          "size": 1007
+        },
+        {
+          "path": "skill.py",
+          "sha256": "63598d53fe5ba858e778dd1ebd8da70fbddb5b34fdf74f7d94649e9b5b927257",
+          "size": 55084
+        }
+      ]
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "version": "1.0.1",
+      "min_mirage": "3.8.0",
+      "summary": "Opens DMs and channels, writes messages (it always asks out loud before sending), reads a DM when you ask, mutes, deafens and joins voice channels. Uses Discord's own shortcuts on your screen, never your account behind it.",
+      "try": "open my dms with … on discord",
+      "icon": "chat",
+      "names": [
+        "discord"
+      ],
+      "apps": [
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe"
+      ],
+      "phrases": [
+        "open my dms with <name>",
+        "go to the <channel> channel on discord",
+        "message <name> on discord saying <words>",
+        "read my messages from <name> on discord",
+        "mute me on discord",
+        "deafen me",
+        "join the <channel> voice channel",
+        "type <words> in discord"
+      ],
+      "suggest_for": [
+        "\\b(?:on|in) discord\\b",
+        "^(?:un)?deafen\\b",
+        "\\bdms? with\\b"
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "b10621a8052e3be10395e1a3e4c2122ca441528e85544c000a2d322694828b57",
+          "size": 864
+        },
+        {
+          "path": "skill.py",
+          "sha256": "e7de8fd73c2cff682cf35bd85c0069a4f37067bcd648904585f28d18fd91fbca",
+          "size": 13913
+        }
+      ]
+    },
+    {
+      "id": "screen",
+      "name": "Screen control",
+      "version": "1.0.1",
+      "min_mirage": "3.4.0",
+      "summary": "Sees your screen and uses your mouse and keyboard: windows, typing, screenshots, locking. A faint purple glow shows while it looks or acts.",
+      "try": "snap Chrome to the left",
+      "icon": "screen",
+      "pc": true,
+      "phrases": [
+        "switch to <app>",
+        "snap <app> left",
+        "type <text>",
+        "take a screenshot",
+        "lock the computer",
+        "close this window",
+        "what's on my screen"
+      ],
+      "suggest_for": [
+        "^(?:switch to|snap|minimi[sz]e|maximi[sz]e|type|lock the|close this|take a screen ?shot)\\b",
+        "\\bwhat'?s on (?:my|the) screen\\b",
+        "\\bside by side\\b"
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "0cc7b33a74e5c5bcd4849606a562055e3775fb25b1eb3ca0aaf8044454d7002c",
+          "size": 682
+        },
+        {
+          "path": "skill.py",
+          "sha256": "52bd4b0a6017fdaff4f3a43437ede65bddc5187b38871f72198e0f275669536e",
+          "size": 5713
+        }
+      ]
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "version": "1.1.0",
+      "min_mirage": "3.3.0",
+      "summary": "Plays your playlists and songs on Spotify, and pauses, skips, shuffles, repeats and likes by voice. Connect it once and it all happens in the background.",
+      "try": "play my chill playlist",
+      "icon": "music",
+      "names": [
+        "spotify"
+      ],
+      "apps": [
+        "spotify.exe"
+      ],
+      "phrases": [
+        "play <song>",
+        "play <playlist>",
+        "pause",
+        "next song",
+        "shuffle",
+        "like this song",
+        "what's playing"
+      ],
+      "suggest_for": [
+        "\\bspotify\\b",
+        "^(?:shuffle|repeat|like this song|what'?s playing)\\b"
+      ],
+      "imports": {
+        "playlists": "spotify_playlists"
+      },
+      "pages": [
+        {
+          "id": "playlists",
+          "title": "Saved playlists and connecting"
+        }
+      ],
+      "settings": [
+        {
+          "key": "client_id",
+          "type": "text",
+          "label": "Client ID",
+          "help": "From your app at developer.spotify.com (Settings). Then press Connect Spotify under Saved playlists and connecting."
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "28135a4aa52b3600845ddee2049fea4f4e7829c9a87e2797bafac4021df05e75",
+          "size": 921
+        },
+        {
+          "path": "skill.py",
+          "sha256": "effada3cf6807d24d680b7600ddd965875e100b1434ceed86adb1be375f51628",
+          "size": 30772
+        }
+      ]
+    },
+    {
+      "id": "weather",
+      "name": "Weather",
+      "version": "1.1.0",
+      "min_mirage": "3.6.0",
+      "summary": "The weather now, on any day up to two weeks ahead, or at an hour, for your city or any city you name. Free, from Open-Meteo, no account needed.",
+      "try": "what's the weather",
+      "icon": "cloud",
+      "always_tools": true,
+      "phrases": [
+        "what's the weather",
+        "will it rain tomorrow",
+        "will it rain at <time>",
+        "weather on <day>",
+        "weather this weekend",
+        "how cold is it",
+        "weather in <city>"
+      ],
+      "suggest_for": [
+        "\\b(?:weather|temperature|forecast)\\b",
+        "\\b(?:will|is) it (?:going to )?(?:rain|snow)\\b",
+        "\\bhow (?:hot|cold|warm) is it\\b"
+      ],
+      "imports": {
+        "city": "weather_city"
+      },
+      "settings": [
+        {
+          "key": "city",
+          "type": "text",
+          "label": "Your city",
+          "help": "Like Stockholm. The weather is for here unless you name another city."
+        },
+        {
+          "key": "units",
+          "type": "choice",
+          "label": "Degrees",
+          "options": [
+            [
+              "celsius",
+              "Celsius"
+            ],
+            [
+              "fahrenheit",
+              "Fahrenheit"
+            ]
+          ],
+          "default": "celsius"
+        }
+      ],
+      "files": [
+        {
+          "path": "skill.json",
+          "sha256": "4fd2cf54df17a9fe06f515bf38f04bbf5f1045322e78e10e10fa3e0f31aaa108",
+          "size": 993
+        },
+        {
+          "path": "skill.py",
+          "sha256": "95e0df1b140e6ccdf37abf0eeeca2353f88a829eb17b4318dad53a9de1df4640",
+          "size": 17426
+        }
+      ]
+    }
+  ]
+}

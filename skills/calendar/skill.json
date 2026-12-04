@@ -1,0 +1,16 @@
+{
+  "id": "calendar",
+  "name": "Calendar",
+  "version": "1.1.0",
+  "min_mirage": "3.7.0",
+  "summary": "Timers (named, listed, cancelled, kept through a restart), reminders once or again and again (“every monday at 8”), snooze, and your to-do list.",
+  "try": "remind me every monday at 8 to take out the bins",
+  "icon": "calendar",
+  "always_tools": true,
+  "phrases": ["set a timer for <time>", "how much time is left", "cancel the timer", "remind me <when> to <what>", "remind me every <day> at <time> to <what>", "snooze", "snooze <time>",
+              "what are my reminders", "add <item> to my to-do list", "what's on my to-do list", "check off <item>"],
+  "suggest_for": ["\\btimers?\\b", "^(?:please )?remind me\\b", "^snooze\\b", "\\breminders?\\b", "\\bto ?-?do\\b"],
+  "owns": "your to-dos, reminders and timers",
+  "imports": {"old_todos": "todos", "old_reminders": "reminders"},
+  "pages": [{"id": "reminders", "title": "Reminders and timers"}, {"id": "todos", "title": "To-do list"}]
+}
