@@ -3,6 +3,9 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.14.1
+- Checking for updates no longer keeps saying “Checking…” after it found one: it says the new version is ready to install.
+
 ## 3.14.0
 - Less power while Mirage waits in the tray: the hologram sleeps until it's needed instead of waking 60 times a second, and the hidden window no longer gets the microphone level. Idle, Mirage now uses about a fifth of the processor time it did.
 - Mirage's brain: when a newer engine build is ready, Settings offers to update it (about 750 MB). The brain keeps working until the new one is in place.

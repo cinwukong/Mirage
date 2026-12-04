@@ -638,6 +638,7 @@ class Bridge:
                 a.push("progress", ["updState", err, "bad"])
             elif newer:
                 a.update_available = latest
+                a.push("progress", ["updState", f"Mirage {latest} is ready to install.", "ok"])
                 a.push("state", {"update_available": latest})
             else:
                 a.push("progress", ["updState", "You're up to date.", "ok"])

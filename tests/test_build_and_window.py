@@ -83,6 +83,34 @@ class OneUpdateAtATime(unittest.TestCase):
             updater.apply, ui_web.M.log = real, real_log
 
 
+class CheckingForUpdates(unittest.TestCase):
+    """The status next to the button never stays on "Checking…" once the check is over."""
+    def check(self, answer):
+        import ui_web
+        import updater
+        real = updater.check, updater.repo
+        updater.check, updater.repo = (lambda repo: answer), (lambda cfg: "me/Mirage")
+        pushed = []
+        a = NS(engine=NS(cfg={}), update_available=None, push=lambda kind, data=None: pushed.append([kind, data]))
+        before = set(threading.enumerate())
+        try:
+            ui_web.Bridge(a).check_updates()
+            for t in set(threading.enumerate()) - before:
+                t.join(5)
+        finally:
+            updater.check, updater.repo = real
+        return a, [d for k, d in pushed if k == "progress" and d[0] == "updState"]
+
+    def test_an_update_was_found(self):
+        a, said = self.check(("3.15.0", True, ""))
+        self.assertEqual(a.update_available, "3.15.0")
+        self.assertEqual(said[-1][1:3], ["Mirage 3.15.0 is ready to install.", "ok"])
+
+    def test_up_to_date_and_offline(self):
+        self.assertEqual(self.check(("3.14.0", False, ""))[1][-1][1:3], ["You're up to date.", "ok"])
+        self.assertEqual(self.check(("", False, "Couldn't reach GitHub."))[1][-1][1:3], ["Couldn't reach GitHub.", "bad"])
+
+
 class BusyFolders(unittest.TestCase):
     """A virus scanner can hold a folder for a moment, and Windows then refuses to move it."""
     def setUp(self):
