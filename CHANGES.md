@@ -3,6 +3,11 @@
 Mirage shows the notes for a new version once, after it updates. Each version is a "## <version>" heading followed by
 "- " lines, newest first.
 
+## 3.14.0
+- Less power while Mirage waits in the tray: the hologram sleeps until it's needed instead of waking 60 times a second, and the hidden window no longer gets the microphone level. Idle, Mirage now uses about a fifth of the processor time it did.
+- Mirage's brain: when a newer engine build is ready, Settings offers to update it (about 750 MB). The brain keeps working until the new one is in place.
+- Updates: going back to the previous version also puts back its packages, when they changed.
+
 ## 3.13.0
 - Timers and reminders on Home: running timers count down under the orb, with your next reminder and a cancel button. When one rings, snooze it or mark it done there. Needs Calendar 1.1.0 (Mirage updates it by itself).
 - Calendar 1.1.0: repeating reminders, like “remind me every Monday at 8 to take out the bins”: every day, weekdays, days of the week, every few days or weeks, or a day of the month. Missed ones are said once.

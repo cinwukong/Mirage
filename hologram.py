@@ -80,6 +80,7 @@ class Hologram:
         self.motion = True       # False when Windows' animation effects are off: then nothing moves
         self.cap_h = 0
         self.win = None
+        self._ticking = False    # drawing: about 30 times a second while it's up, never while it's hidden
         self._logo_src = None
         self._logo_frames = {}   # (size, step) -> PhotoImage
         try:
@@ -92,7 +93,6 @@ class Hologram:
         except Exception:
             self._logo_src = None
         self._build()
-        self._tick()
 
     # ---------------------------------------------------------------- window
     def _build(self):
@@ -301,6 +301,9 @@ class Hologram:
         self.win.deiconify()
         self.win.lift()
         self._make_click_through()
+        if not self._ticking:
+            self._ticking = True
+            self._tick()
 
     def _hide_now(self):
         self.visible = False
@@ -339,8 +342,12 @@ class Hologram:
                     if self.captions and self.captions.tick(now):
                         self._draw_caption()
         except tk.TclError:
+            self._ticking = False
             return
-        self.root.after(33, self._tick)
+        if self.visible:
+            self.root.after(33, self._tick)
+        else:
+            self._ticking = False
 
     def _level(self, t):
         target = 0.0
@@ -464,12 +471,17 @@ def animations_on():
 
 class HologramThread:
     """Runs the hologram in its own thread with its own Tk, so it works next to any main window.
-    Call methods by name: holo.call("set_status", "thinking")."""
+    Call methods by name: holo.call("set_status", "thinking"). Its thread sleeps until it's called (or draws)."""
 
     def __init__(self, get_cfg):
         self.get_cfg = get_cfg
         self.q = queue.Queue()
         self.ready = threading.Event()
+        self.holo = None
+        self._root = None       # set once its loop runs: then a call wakes it
+        self._pump = None
+        self._woken = False     # a wake-up is on its way
+        self._lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True, name="mirage-hologram").start()
 
     def _run(self):
@@ -480,9 +492,11 @@ class HologramThread:
         except Exception as e:
             print(f"Hologram unavailable: {e}")
             return
-        self.ready.set()
+        self.holo = holo
 
         def pump():
+            with self._lock:
+                self._woken = False
             for _ in range(200):
                 try:
                     fn, args = self.q.get_nowait()
@@ -492,10 +506,38 @@ class HologramThread:
                     getattr(holo, fn)(*args)
                 except Exception as e:
                     print(f"Hologram {fn} failed: {e}")
-            root.after(30, pump)
+            if not self.q.empty():  # more than 200 at once: the rest next
+                root.after_idle(pump)
 
-        pump()
-        root.mainloop()
+        def started():
+            self._root = root
+            self.ready.set()
+            pump()  # what was called before the loop ran
+
+        self._pump = pump
+        root.after(0, started)
+        try:
+            root.mainloop()
+        finally:  # Tk is let go of in its own thread
+            self._root = self._pump = self.holo = None
+            del root, holo, pump, started
 
     def call(self, fn, *args):
         self.q.put((fn, args))
+        root, pump = self._root, self._pump
+        if root is None:
+            return  # not running yet (its first look at the queue gets it), or it has ended
+        with self._lock:
+            if self._woken:
+                return
+            self._woken = True
+        try:
+            root.after(0, pump)
+        except Exception:  # its window is gone (Mirage is quitting)
+            self._root = None
+
+    def set_level(self, level):
+        """The microphone's level, for the meter. Many times a second, so it doesn't wake the thread: drawing reads it."""
+        holo = self.holo
+        if holo is not None:
+            holo.level = level

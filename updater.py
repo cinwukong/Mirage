@@ -10,11 +10,12 @@ Where updates come from
 How an update is installed (the installed app only; running from source, you update with git)
 1. Download, check the checksum, unpack to <install folder>\\update.
 2. Install new packages if requirements.txt changed, then check every part of the new version loads (--selftest).
-   If anything fails, nothing in app\\ has changed.
+   If anything fails, nothing in app\\ has changed, and the old packages are installed again.
 3. Copy app\\ to app.old, then copy the new files over app\\ and remove code files the new version doesn't have.
-   If that fails part way, app.old is copied back.
+   If that fails part way, app.old is copied back (and the old packages).
 4. Restart. The new version has one start to reach its window; if it crashes before that, the next start puts
-   app.old back by itself (see starting(), confirm() and failed(), called by mirage_app.py and ui_web.py).
+   app.old back by itself, with its packages when they differ (see starting(), confirm() and failed(), called by
+   mirage_app.py and ui_web.py). Putting packages back needs the internet; offline, the old version runs with the new ones.
 """
 
 import hashlib
@@ -282,12 +283,23 @@ def apply(repo_name: str, progress=lambda message, done=None: None) -> list:
     try:
         if (root / "version.txt").read_text(encoding="utf-8").strip() != m["version"]:
             raise UpdateError("The update's files don't match its version, so it wasn't installed.")
-        install_packages(root, progress)
-        progress("Making sure every part of the new version works…", 0.62)
-        selftest(root)
-        progress("Installing update…", 0.9)
-        changed = swap_in(root)
-        mark_pending(current, m["version"])
+        old = APP / "requirements.txt"
+        before = old.read_bytes() if old.exists() else None
+        packages = install_packages(root, progress)
+        try:
+            progress("Making sure every part of the new version works…", 0.62)
+            selftest(root)
+            progress("Installing update…", 0.9)
+            changed = swap_in(root)
+            mark_pending(current, m["version"])
+        except Exception:
+            if packages and before is not None:  # (not in STAGE: the new version's files are there)
+                progress("Putting the old packages back…", 0.95)
+                req = STAGE.parent / "requirements-before.txt"
+                req.write_bytes(before)
+                put_back_packages(req)
+                req.unlink(missing_ok=True)
+            raise
         progress("Installed.", 0.97)
     finally:
         shutil.rmtree(STAGE, ignore_errors=True)
@@ -313,11 +325,11 @@ def unpack(blob: bytes) -> Path:
     raise UpdateError("The download doesn't look like Mirage, so it wasn't installed.")
 
 
-def install_packages(root: Path, progress=lambda message, done=None: None):
-    """Install the packages a new requirements.txt asks for, into Mirage's own Python."""
+def install_packages(root: Path, progress=lambda message, done=None: None) -> bool:
+    """Install the packages a new requirements.txt asks for, into Mirage's own Python. True if it changed any."""
     new, old = root / "requirements.txt", APP / "requirements.txt"
     if not new.exists() or (old.exists() and new.read_bytes() == old.read_bytes()):
-        return
+        return False
     progress("Installing new packages (this can take a few minutes)…", 0.55)
     r = subprocess.run(paths.pip("install", "--disable-pip-version-check", "-r", str(new)), capture_output=True,
                        text=True, creationflags=paths.NO_WINDOW, timeout=1800)
@@ -325,6 +337,21 @@ def install_packages(root: Path, progress=lambda message, done=None: None):
         lines = [line for line in (r.stderr or r.stdout).splitlines() if line.strip()]
         raise UpdateError("The update needs new packages that didn't install, so nothing was changed: "
                           + (lines[-1] if lines else "pip failed")[:200])
+    return True
+
+
+def put_back_packages(req: Path) -> bool:
+    """Install the packages of an older requirements.txt again (going back to that version). Offline, the old version
+    runs with the newer packages, as before 3.14.0."""
+    try:
+        r = subprocess.run(paths.pip("install", "--disable-pip-version-check", "--retries", "1", "--timeout", "15", "-r", str(req)),
+                           capture_output=True, text=True, creationflags=paths.NO_WINDOW, timeout=1800)
+        lines = [line for line in (r.stderr or r.stdout or "").splitlines() if line.strip()]
+        why = "" if r.returncode == 0 else (lines[-1] if lines else "pip failed")
+    except Exception as e:
+        why = str(e) or type(e).__name__
+    _log(f"Couldn't put back the old version's packages: {why[:200]}" if why else "Put back the old version's packages.")
+    return not why
 
 
 def selftest(root: Path):
@@ -413,12 +440,16 @@ def rollback(why: str) -> bool:
     if not BACKUP.is_dir():
         PENDING.unlink(missing_ok=True)
         return False
+    old, new = BACKUP / "requirements.txt", APP / "requirements.txt"
+    packages = old.exists() and (not new.exists() or old.read_bytes() != new.read_bytes())
     try:
         mirror(BACKUP, APP)
     except Exception as e:
         _log(f"Couldn't put the old version back after an update: {e}")
         return False
     PENDING.unlink(missing_ok=True)
+    if packages:
+        put_back_packages(APP / "requirements.txt")
     _log(f"Went back from {info.get('to', 'the update')} to {info.get('from', 'the previous version')}: {why}")
     return True
 

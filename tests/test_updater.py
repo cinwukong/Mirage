@@ -1,10 +1,15 @@
 """Checking for updates and downloading them (updater.py), against a pretend GitHub."""
+import hashlib
 import io
 import json
+import shutil
 import sys
+import tempfile
 import unittest
 import urllib.error
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import updater  # noqa: E402
@@ -70,6 +75,85 @@ class Updates(unittest.TestCase):
         self.assertEqual(updater.check("me/Mirage"), ("9.9.9", True, ""))
         self.assertEqual(updater.find_update("me/Mirage")[1](10, None), b"zip")
         self.assertNotIn(LATEST, self.urls)
+
+
+class Packages(unittest.TestCase):
+    """Going back to the old version (or not installing the new one) puts back the packages it was made with."""
+    def setUp(self):
+        self.real = {n: getattr(updater, n) for n in ("APP", "BACKUP", "PENDING", "STAGE", "_log", "find_update", "selftest", "read_version")}
+        self.real_run, self.real_pending = updater.subprocess.run, updater.mark_pending
+        self.dir = Path(tempfile.mkdtemp())
+        updater.APP, updater.BACKUP, updater.STAGE = self.dir / "app", self.dir / "app.old", self.dir / "update"
+        updater.PENDING = self.dir / "update-pending.json"
+        self.logs, self.runs, self.pip_fails = [], [], False
+        updater._log = self.logs.append
+        updater.subprocess.run = self.fake_run
+        for d, reqs in ((updater.APP, "a==2\n"), (updater.BACKUP, "a==1\n")):
+            d.mkdir()
+            (d / "requirements.txt").write_text(reqs, encoding="utf-8")
+            (d / "mirage_app.py").write_text(f"# {reqs}", encoding="utf-8")
+
+    def tearDown(self):
+        for n, v in self.real.items():
+            setattr(updater, n, v)
+        updater.subprocess.run = self.real_run
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def fake_run(self, args, **kw):
+        req = Path(args[args.index("-r") + 1])
+        self.runs.append(req.read_text(encoding="utf-8"))
+        return NS(returncode=1 if self.pip_fails else 0, stdout="", stderr="ERROR: no internet" if self.pip_fails else "")
+
+    def test_going_back_puts_back_its_packages(self):
+        updater.mark_pending("3.13.0", "3.14.0")
+        self.assertTrue(updater.rollback("it crashed"))
+        self.assertEqual((updater.APP / "requirements.txt").read_text(encoding="utf-8"), "a==1\n")
+        self.assertEqual(self.runs, ["a==1\n"])
+
+    def test_the_same_packages_need_nothing(self):
+        (updater.BACKUP / "requirements.txt").write_text("a==2\n", encoding="utf-8")
+        self.assertTrue(updater.rollback("it crashed"))
+        self.assertEqual(self.runs, [])
+
+    def test_offline_it_still_goes_back(self):
+        self.pip_fails = True
+        self.assertTrue(updater.rollback("it crashed"))
+        self.assertEqual((updater.APP / "mirage_app.py").read_text(encoding="utf-8"), "# a==1\n")
+        self.assertTrue(any("packages" in m and "no internet" in m for m in self.logs), self.logs)
+
+    def release(self):
+        """Version 9.9.9 with new packages, zipped as release_tool makes it: its files at the top."""
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob, "w") as z:
+            for name, text in (("version.txt", "9.9.9"), ("requirements.txt", "a==3\n"), ("mirage_app.py", "# new")):
+                z.writestr(name, text)
+        blob = blob.getvalue()
+        man = dict(MAN, size=len(blob), sha256=hashlib.sha256(blob).hexdigest())
+        updater.find_update = lambda repo: (man, lambda size, on_bytes: blob)
+        updater.read_version = lambda: "3.13.0"
+
+    def test_a_new_version_that_fails_its_check_puts_back_the_packages(self):
+        self.release()
+
+        def fails(root):
+            raise updater.UpdateError("The new version didn't pass its self-check, so nothing was changed (x).")
+        updater.selftest = fails
+        with self.assertRaises(updater.UpdateError):
+            updater.apply("me/Mirage")
+        self.assertEqual(self.runs, ["a==3\n", "a==2\n"])  # the new packages, then the ones it has back
+        self.assertEqual((updater.APP / "mirage_app.py").read_text(encoding="utf-8"), "# a==2\n")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["app", "app.old"])  # nothing left over
+
+    def test_an_update_brings_nothing_extra(self):
+        self.release()
+        updater.selftest = lambda root: None
+        updater.mark_pending = lambda old, new: None
+        try:
+            updater.apply("me/Mirage")
+        finally:
+            updater.mark_pending = self.real_pending
+        self.assertEqual(sorted(p.name for p in updater.APP.iterdir()), ["mirage_app.py", "requirements.txt", "version.txt"])
+        self.assertEqual(self.runs, ["a==3\n"])
 
 
 if __name__ == "__main__":

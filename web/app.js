@@ -110,12 +110,19 @@ async function boot() {
 if (window.pywebview && window.pywebview.api) boot();
 else window.addEventListener("pywebviewready", boot);
 
+/* news from Mirage: quickly while the window is up, once a second while it's hidden or minimized */
+let pollBusy = false, pollTimer = null;
 function poll() {
+  clearTimeout(pollTimer);
+  if (pollBusy) return;
+  pollBusy = true;
   api().poll().then(evs => {
+    pollBusy = false;
+    pollTimer = setTimeout(poll, document.hidden ? 1000 : 80);
     for (const [kind, data] of evs) onEvent(kind, data);
-    setTimeout(poll, 80);
-  }).catch(() => setTimeout(poll, 600));
+  }).catch(() => { pollBusy = false; pollTimer = setTimeout(poll, 600); });
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.version) poll(); });
 
 function wire() {
   $$(".nav").forEach(b => b.addEventListener("click", () => show(b.dataset.page)));
@@ -1009,6 +1016,8 @@ const GROUPS = [
         [["local", "Mirage"], ["claude_code", "Claude Code"], ["api", "API key"], ["off", "Off"]], true),
       C().brain === "local" && (localInstalled() ? row("Mirage's brain", "", ...localCtl())
                                                   : statusRow("Mirage's brain", "Downloads the engine and an AI model that run on your graphics card.", ...localCtl())),
+      C().brain === "local" && localInstalled() && (S.local || {}).engine_old && statusRow("Brain engine",
+        "A newer engine for Mirage's brain is ready to download, about " + fmtSize(S.local.engine_mb || 750) + ". The brain keeps working until it's in place.", ...engineCtl()),
       C().brain === "local" && seg("local_model", "Model", "Qwen 3.5 9B is smarter. Gemma 4 E4B uses less graphics memory and answers faster (Google's Gemma Terms of Use apply).",
         ((S.local || {}).models || []).map(m => [m[0], m[1]])),
       C().brain === "local" && localInstalled() && range("brain_idle_minutes", "Free graphics memory after", "When the brain isn't used, it hands graphics memory back for games, and wakes up on the next question.", 1, 30, 1, v => v + " min"),
@@ -1286,6 +1295,11 @@ function localCtl() {
   if (L.state === "starting") return [stateEl("localState", L.detail || "Starting…", "wait")];
   if (L.running) return [stateEl("localState", L.gpu === false ? "Running on the processor" : "Running on your graphics card", "ok")];
   return [stateEl("localState", L.gpu === false ? "Ready, on the processor. It wakes up when you ask something." : "Ready. It wakes up when you ask something.", "ok")];
+}
+
+function engineCtl() {
+  if ((S.local || {}).state === "installing") return [];
+  return [btn("Update", () => { S.local.state = "installing"; S.local.detail = "Starting…"; renderSettings(); api().update_local_engine(); }, "primary")];
 }
 
 /* Mirage's own voice and ears */

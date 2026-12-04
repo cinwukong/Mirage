@@ -564,6 +564,26 @@ class Bridge:
                 a.push("toast", "The brain didn't install. The reason is next to the button.")
         threading.Thread(target=work, daemon=True).start()
 
+    def update_local_engine(self):
+        """Put the engine build this Mirage is made for in place of an older one. The old one works until then."""
+        a = self._app
+        lb = a.engine.brains["local"]
+        if lb.llm.state == "installing":
+            return
+
+        def work():
+            lb.stop()
+            lb.llm._set("installing", "Starting…")
+            try:
+                ok, msg = lb.lb.update_engine(lambda m: (setattr(lb.llm, "detail", m), a.push("progress", ["localState", m, "wait"])),
+                                              log=M.log, stop=lb.stop)
+            except Exception as ex:
+                ok, msg = False, f"The engine update didn't finish ({ex}). The old one still works."
+            lb.llm._set("off", "")
+            a.push("toast", "The brain's engine is up to date." if ok else msg)
+            a.push("state", {"local": a.local_state()})
+        threading.Thread(target=work, daemon=True).start()
+
     def remove_local_model(self, key):
         lb = self._app.engine.brains["local"]
         if lb.llm.key == key:
@@ -723,6 +743,7 @@ class App:
         key = lb.key()
         return {"state": lb.llm.state, "detail": lb.llm.detail, "model": key, "engine": lb.lb.engine_ready(),
                 "installed": lb.lb.installed(key), "download_mb": lb.lb.download_mb(key), "running": lb.llm.running(),
+                "engine_old": lb.lb.engine_old(), "engine_mb": lb.lb.ENGINE_MB,
                 "gpu": lb.llm.uses_gpu() if lb.lb.engine_ready() else None, "nvidia": self.nvidia(),
                 "models": [[k, m["name"], m["blurb"], lb.lb.model_ready(k), round((m["size"] + m["mmproj_size"]) / 1e9, 1)]
                            for k, m in lb.lb.MODELS.items()]}
@@ -773,14 +794,15 @@ class App:
             self._home_changed = False
             out.append(["home", self.engine.skillset.home()])
         if self.level is not None:
-            out.append(["level", self.level])
+            if not getattr(self, "_hidden", False):
+                out.append(["level", self.level])
             self.level = None
         return out
 
     def on_engine_event(self, kind, data):
         if kind == "level":
-            self.level = data
-            self.holo.call("set_level", data)
+            self.level = None if getattr(self, "_hidden", False) else data
+            self.holo.set_level(data)
             return
         if kind == "speech_progress":  # the voice started saying piece data[1] of reply data[0]
             self.holo.call("caption_spoken", data[0], data[1])

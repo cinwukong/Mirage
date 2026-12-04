@@ -74,6 +74,8 @@ MODELS = {
     },
 }
 DEFAULT_MODEL = "qwen3.5-9b"
+ENGINE_MB = 750  # about what the engine download is
+_BUILDS = {}     # (server path, its time) -> its build number, asked once
 
 
 def _driver_cuda():
@@ -97,6 +99,30 @@ def engine_ready():
     return SERVER.exists()
 
 
+def engine_build():
+    """The build number of the engine that's there (llama-server --version), or None: none there, or it doesn't say."""
+    try:
+        key = (str(SERVER), SERVER.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _BUILDS:
+        try:
+            r = subprocess.run([str(SERVER), "--version"], cwd=str(ENGINE_DIR), capture_output=True, text=True, timeout=30,
+                               creationflags=NO_WINDOW)
+            said = f"{r.stdout}\n{r.stderr}"
+            m = re.search(r"\bbuild (\d+)", said) or re.search(r"\bversion: (\d+)\b(?!\.)", said)
+            _BUILDS[key] = int(m.group(1)) if m else None
+        except Exception:
+            _BUILDS[key] = None
+    return _BUILDS[key]
+
+
+def engine_old():
+    """An older engine than the one this Mirage is made for is there. (When it can't tell, it isn't.)"""
+    build = engine_build()
+    return build is not None and build < int(LLAMA_TAG.lstrip("b"))
+
+
 def model_ready(key):
     m = MODELS.get(key)
     if not m:
@@ -113,7 +139,7 @@ def installed(key):
 def download_mb(key):
     m = MODELS[key]
     mb = 0 if model_ready(key) else (m["size"] + m["mmproj_size"]) / 1e6
-    return int(mb + (0 if engine_ready() else 750))
+    return int(mb + (0 if engine_ready() else ENGINE_MB))
 
 
 # --------------------------------------------------------------------------- #
@@ -135,6 +161,74 @@ def _engine_downloads(log=lambda m: None):
     return [(n, base + n, ENGINE_FILES[n]) for n in names]
 
 
+def _fetch_engine(dest, progress, log):
+    """Download the engine for this PC and unpack it into dest."""
+    from download import fetch
+    files = _engine_downloads(log)
+    log(f"Brain install: engine files {[n for n, _, _ in files]}")
+    tmp = HOME / "download"
+    try:
+        for name, url, sha in files:
+            z = tmp / name
+            fetch(url, z, progress, "the brain's engine", sha256=sha)
+            progress("Unpacking the engine…")
+            with zipfile.ZipFile(z) as zf:
+                for info in zf.infolist():
+                    if info.is_dir() or ".." in Path(info.filename).parts:
+                        continue
+                    dest.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info) as src, open(dest / Path(info.filename).name, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            z.unlink()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _rename(a, b):
+    """Rename a folder, waiting a moment when Windows refuses (a virus scanner looking at it)."""
+    for i in range(10):
+        try:
+            os.rename(a, b)
+            return
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.3)
+
+
+def update_engine(progress=lambda m: None, log=lambda m: None, stop=lambda: None):
+    """Put the engine build this Mirage is made for in place of the one that's there. The old one stays until the new
+    one is complete, and comes back if it can't be swapped. stop() stops the brain right before. Returns (ok, message)."""
+    new, old = HOME / "llama.new", HOME / "llama.old"
+    need = ENGINE_MB * 1e6 * 2.5
+    if shutil.disk_usage(HOME).free < need:
+        return False, f"Not enough free disk space: the engine update needs about {need / 1e9:.0f} GB."
+    shutil.rmtree(new, ignore_errors=True)
+    try:
+        progress("Finding the right engine for your PC…")
+        _fetch_engine(new, progress, log)
+        if not (new / SERVER.name).exists():
+            return False, "The new engine didn't unpack properly. The old one still works."
+        progress("Putting the new engine in place…")
+        stop()
+        shutil.rmtree(old, ignore_errors=True)
+        _rename(ENGINE_DIR, old)
+        try:
+            _rename(new, ENGINE_DIR)
+        except Exception:
+            _rename(old, ENGINE_DIR)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+        _BUILDS.clear()
+        log(f"Brain engine updated to {LLAMA_TAG}")
+        return True, "Updated."
+    except Exception as e:
+        log("Brain engine update failed:\n" + traceback.format_exc())
+        return False, f"The engine update didn't finish ({e}). The old one still works."
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+
+
 def install(key, progress=lambda m: None, log=lambda m: None):
     """Download the engine (once) and a model. Returns (ok, message)."""
     m = MODELS[key]
@@ -146,23 +240,7 @@ def install(key, progress=lambda m: None, log=lambda m: None):
     try:
         if not engine_ready():
             progress("Finding the right engine for your PC…")
-            files = _engine_downloads(log)
-            log(f"Brain install: engine files {[n for n, _, _ in files]}")
-            tmp = HOME / "download"
-            for name, url, sha in files:
-                z = tmp / name
-                fetch(url, z, progress, "the brain's engine", sha256=sha)
-                progress("Unpacking the engine…")
-                with zipfile.ZipFile(z) as zf:
-                    for info in zf.infolist():
-                        target = (ENGINE_DIR / Path(info.filename).name)
-                        if info.is_dir() or ".." in Path(info.filename).parts:
-                            continue
-                        ENGINE_DIR.mkdir(parents=True, exist_ok=True)
-                        with zf.open(info) as src, open(target, "wb") as dst:
-                            shutil.copyfileobj(src, dst)
-                z.unlink()
-            shutil.rmtree(tmp, ignore_errors=True)
+            _fetch_engine(ENGINE_DIR, progress, log)
             if not engine_ready():
                 return False, "The engine didn't unpack properly. Try again."
         d = model_dir(key)
